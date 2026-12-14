@@ -18,6 +18,9 @@ venv/
 ENV/
 
 # Local credentials
+.vast_api_key
+/vast-evaluator-poc/ssh_poc_key*
+/.op-local/
 .env
 .env.*
 !.env.example
