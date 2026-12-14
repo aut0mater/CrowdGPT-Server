@@ -42,7 +42,7 @@ sessions remain an alternative hop for production.
 
 `vast-evaluator-poc/perf_test.py` ran **in-instance** against production code: published
 Crowd-v1 bf16 weights from HF (`model_bf16.safetensors` +
-`engram_bf16.safetensors`, ~2 GB) and 16 `ng-eval-v1` held-out windows
+`engram_bf16.safetensors`, about 2 GB) and 16 `ng-eval-v1` held-out windows
 (seq_len 2048) via `crowdgpt_ng.loss_gate.client_logits_from_arrays` +
 `crowdgpt_ng.eval.evaluate`, then a candidate = base + seeded Gaussian
 noise (σ=1e-3; a throughput stand-in with real shapes/forward passes):
@@ -64,11 +64,11 @@ noise (σ=1e-3; a throughput stand-in with real shapes/forward passes):
 }
 ```
 
-Reading: **~4.5 s per window** at batch size 1 on a mid-grade card
+Reading: **about 4.5 s per window** at batch size 1 on a mid-grade card
 (base pass carries warmup; candidate pass ran faster, so treat ±25%).
 An hourly batch of 25 deltas × 8 windows/objective ≈ 200 windows ≈
-15 min of scoring + ~18 s model build — ≈ $0.02/session compute at
-~$0.07/hr, consistent with the ~$14/mo estimate below. The noise
+15 min of scoring + about 18 s model build — about $0.02/session compute at
+about $0.07/hr, consistent with the about $14/mo estimate below. The noise
 candidate's loss moved +0.0153, i.e. the pipeline does measure candidate
 weights end-to-end (it is not echoing the base).
 
@@ -118,7 +118,7 @@ Selection policy matters more than headline GPU rates:
   Japan — found by cheapest-`dph_total` subject to a 3060-class perf floor.
   Sorting purely by `dlperf_per_dphtotal` instead selects oversized cards
   (5090 at $0.40–0.49/hr) that evaluator sessions would mostly idle on.
-- `inet_down_cost` varies ~20× between hosts ($0.0026–$0.052/GB in probes).
+- `inet_down_cost` varies about 20x between hosts ($0.0026–$0.052/GB in probes).
   At the expensive end, repeated base-weight downloads dominate the whole
   budget; the filter ceiling is a budget requirement, not an optimization.
 - `gpu_arch=amd` and `gpu_arch=intel` both returned **zero** rentable offers
@@ -126,13 +126,13 @@ Selection policy matters more than headline GPU rates:
   query/contract stay vendor-agnostic and branch on `gpu_arch` for the
   container image (CUDA / ROCm / XPU torch builds).
 
-## Cost re-estimate at ~50 clients
+## Cost re-estimate at about 50 clients
 
-Batched sessions (25 deltas or 60 min trigger), bf16 weights (~2 GB/session),
-sparse deltas (~48 MB): hourly cadence ≈ $14/mo all-in at mid-grade
-bandwidth pricing ($4.4 compute + ~$9 bandwidth); per-round ≈ $6/mo.
+Batched sessions (25 deltas or 60 min trigger), bf16 weights (about 2 GB/session),
+sparse deltas (about 48 MB): hourly cadence about $14/mo all-in at mid-grade
+bandwidth pricing ($4.4 compute + about $9 bandwidth); per-round about $6/mo.
 See `docs/VAST_EVALUATOR_DESIGN.md` for the full table and sensitivities
-(dense deltas multiply delta ingress ~27×).
+(dense deltas multiply delta ingress about 27x).
 
 ## To re-run the live step
 
@@ -150,16 +150,16 @@ See `docs/VAST_EVALUATOR_DESIGN.md` for the full table and sensitivities
 ## Draft comment for CrowdGPT-Server#26 / #67
 
 > PoC update on the “who owns the replay” question from #26 and the
-> held-out-eval blocker in #67: we prototyped renting the evaluator as an
+> held-out-eval blocker in #67: I prototyped renting the evaluator as an
 > ephemeral Vast.ai instance instead of putting a GPU on the coordinator
 > host. Local plumbing is proven (presigned delta URLs → batched scoring →
 > `judge_paired` verdicts; poison and corrupt-sha deltas rejected), and the
 > live lifecycle is proven too: rented an interruptible RTX 4060 Ti at
 > $0.0548/hr via the API, boot-to-running in 195 s, destroyed cleanly —
 > total compute ≈ $0.003. At 50 clients a batched hourly evaluator is
-> ~$14/mo all-in, dominated by bandwidth rather than GPU time. A real-data
+> about $14/mo all-in, dominated by bandwidth rather than GPU time. A real-data
 > run on a rented RTX A4000 scored the published bf16 weights over
-> ng-eval-v1 windows at ~4.5 s/window (batch 1), and results were retrieved
+> ng-eval-v1 windows at about 4.5 s/window (batch 1), and results were retrieved
 > from inside the instance over SSH (account SSH keys register via the API;
 > instances expose no password). Design:
 > `docs/VAST_EVALUATOR_DESIGN.md`, harness and receipts in `vast-evaluator-poc/`.

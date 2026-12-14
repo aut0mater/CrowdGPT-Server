@@ -40,7 +40,7 @@ Non-goals:
 ```
  clients ──upload──▶ coordinator (VPS, existing server.py)
                         │  deltas staged in object store (R2/B2/S3)
-                        │  presigned GET URLs, TTL ~2h, sha256-bound
+                        │  presigned GET URLs, TTL about 2h, sha256-bound
                         ▼
                    batching queue (in coordinator)
                         │  trigger: 25 deltas OR 60 min OR round end
@@ -68,13 +68,13 @@ with sessions for worker affinity; the `/score/batch` contract does not change.
 ## Batching
 
 Per-delta or per-pool instances are wasteful: boot is 1–5 min and base weights
-are ~2 GB (bf16) to ~4 GB (fp32 checkpoint + engram) per cold start.
+are about 2 GB (bf16) to about 4 GB (fp32 checkpoint + engram) per cold start.
 Accumulate deltas and score in one warm session.
 
 Trigger (whichever first): **25 deltas queued, 60 minutes elapsed, or round
 end.** At 50 clients × 6 rounds/day that is roughly one session per hour,
-~25 deltas and ~200 window-scores (8 windows each) per session: a few minutes
-of compute inside a ~10-minute billed session.
+about 25 deltas and about 200 window-scores (8 windows each) per session: a few minutes
+of compute inside an about 10-minute billed session.
 
 In online aggregation mode this delays a pool's verdict by at most the batch
 interval; in round-end mode it aligns with aggregation for free.
@@ -92,7 +92,7 @@ extended):
   },
   "manifest": {"name": "ng-eval-v1", "sha256": "…", "windows": 8},
   "items": [
-    {"delta_id": "…", "url": "<presigned, TTL ~2h>",
+    {"delta_id": "…", "url": "<presigned, TTL about 2h>",
      "sha256": "…", "tokens": 12345}
   ]
 }
@@ -134,7 +134,7 @@ POST https://console.vast.ai/api/v0/bundles/
 
 Deliberately **no `gpu_name` filter**: the acceptance criteria are capability
 and price, not a vendor. Filters that matter, in order: `reliability > 0.99`
-(host quality), `inet_down_cost` ceiling (bandwidth price varies ~20×
+(host quality), `inet_down_cost` ceiling (bandwidth price varies about 20x
 between hosts and is the dominant cost — see Costs), `gpu_ram ≥ 8000` MB
 (bf16 weights+engram ≈2 GB + workspace; fp32 ≈4 GB), then best
 `dlperf_per_dphtotal` / cheapest `dph_total`. Prefer `bid` (interruptible
@@ -191,7 +191,7 @@ Priority order for a batch:
 
 1. Score on Vast (bid first; one retry on a fresh offer after preemption,
    then one on-demand attempt).
-2. If all attempts fail in ~15 min: fall back to today's behavior for those
+2. If all attempts fail in about 15 min: fall back to today's behavior for those
    deltas — geometric legacy cross-check for the affected pools
    (`CROWDGPT_GATE_FALLBACK=legacy` semantics), log `objective_gate: degraded`
    via the existing `PUB.event` path, and surface it in
@@ -206,22 +206,22 @@ Kill switches / budgets (env, coordinator-side):
   renting and degrade to legacy with a loud log line.
 - Per-session hard timeout (30 min): destroy regardless of state.
 
-## Costs at ~50 clients (estimates, live rates 2026-12)
+## Costs at about 50 clients (estimates, live rates 2026-12)
 
 Assumes 50 deltas/round, 6 rounds/day, 8 windows/delta, bf16 base weights
-(~2 GB/session), sparse deltas (~48 MB).
+(about 2 GB/session), sparse deltas (about 48 MB).
 
-| Cadence | GPU-hrs/mo | Compute | Bandwidth (~$0.005/GB) | Total |
+| Cadence | GPU-hrs/mo | Compute | Bandwidth (about $0.005/GB) | Total |
 |---|---|---|---|---|
-| Per round (4 h) | ~29 | ~$1.7 | ~$4 | **~$6/mo** |
-| Hourly | ~73 | ~$4.4 | ~$9 | **~$14/mo** |
-| Every 30 min | ~134 | ~$8.4 | ~$17 | **~$25/mo** |
-| Always-on 3060 | 730 | ~$44 | ~$2 | ~$46/mo |
+| Per round (4 h) | about 29 | about $1.7 | about $4 | **about $6/mo** |
+| Hourly | about 73 | about $4.4 | about $9 | **about $14/mo** |
+| Every 30 min | about 134 | about $8.4 | about $17 | **about $25/mo** |
+| Always-on 3060 | 730 | about $44 | about $2 | about $46/mo |
 
 Bandwidth dominates and is host-dependent: at $0.052/GB (expensive hosts)
-the hourly pattern balloons to ~$100/mo — hence the `inet_down_cost` filter
+the hourly pattern balloons to about $100/mo — hence the `inet_down_cost` filter
 is a correctness requirement for the budget, not an optimization. Dense
-deltas (1.3 GB) multiply delta ingress ~27×; the sparse codec is already the
+deltas (1.3 GB) multiply delta ingress about 27x; the sparse codec is already the
 server default (`CLIENT_CODEC="sparse"`) and this design assumes it.
 
 ## Rollout
