@@ -1,252 +1,194 @@
-# Vast.ai evaluator design
+# Vast evaluator design — per-round merged-checkpoint held-out loss
 
-Status: proposal. No code in this document is implemented yet.
+## 1. Status
 
-## Problem
+Revised 2026-12-14 after feedback on CrowdGPT-Server#67 (jpmlima). Scope is
+now the **per-round merged-checkpoint held-out loss**: rent an ephemeral
+GPU, score the published merged checkpoint once, destroy. The per-delta
+replay gate is parked (see §4–§5). This document replaces the earlier
+per-delta design at the same path, so the #67 link stays valid.
 
-The objective cross-check (`solo_check.select_by_objective`, wired through
-`_objective_cross_check_cohort` in `server.py`) can only judge a delta if a
-replay evaluator is registered with `set_replay_evaluator(...)`. In the public
-server it never is: the coordinator host has no GPU (see CrowdGPT-Server#67),
-so `CROWDGPT_GATE_FALLBACK = "legacy"` sends every pool through the geometric
-cross-check. Geometry cannot distinguish colluding identical deltas from honest
-agreement, which is the failure mode the objective gate exists to close.
+## 2. Problem
 
-This design supplies the missing evaluator as an **ephemeral Vast.ai GPU
-instance** that the coordinator rents per batch, scores a batch of deltas
-against held-out windows, reports per-window losses, and is destroyed.
+#67: a ppl regression in the merged model is invisible, `heldoutLoss` in the
+public round log is empty, and held-out evaluation is not runnable from a
+plain checkout (`tools/eval_local.py` cannot start that way). The question
+is who measures the merged model's held-out loss, and where that GPU time
+runs, without putting a GPU on the coordinator host.
 
-## Goals / non-goals
+## 3. Scope
 
-Goals:
+- Score the **published merged checkpoint** once per round on `ng-eval-v1`.
+- **No deltas leave the server.** Only HF-published bf16 weights are fetched.
+- **No gate change.** Purely observational: evaluator failure costs a
+  number, never a verdict. Nothing here weakens or replaces the existing
+  geometric gate.
+- No production server code changes in this PoC (see §8 for the follow-up
+  coordinator change, which is maintainer-owned).
 
-- Per-delta held-out replay verdicts (paired rule, `judge_paired`) for every
-  submitted delta, at 50-client scale, for single-digit-to-low-teens dollars
-  per month.
-- Zero standing credentials, secrets, or state on rented hardware.
-- If the evaluator is unreachable, behavior is exactly today's: geometric
-  legacy gate. The evaluator must never become a single point of failure or a
-  reason to accept unmeasured.
+## 4. Why per-delta scoring is parked
 
-Non-goals:
+Real load is ~1,130 deltas/24 h (~100/h). Measured scoring cost is
+~4.45 s/window × 8 windows ≈ 36 s/delta → ~100 % duty of one A4000 before
+boot and download. There is no batching window to hide in: pools apply
+online, per-pool, with no batch interval (`_complete_pool_sync`
+`server.py:4500`, queue drain under `_apply_lock` `server.py:4569-4590`,
+`apply_round_aggregation` `server.py:7575`); `ONLINE_AGG_MAX_BATCH`
+(`server.py:1823`) is a burst-drain cap only. A batched verdict would land
+~50 updates late (pools apply online ~7 s after passing, ~50 updates/h).
 
-- Moving matchmaking/aggregation to Vast. The coordinator stays a plain
-  container on cheap CPU (existing Docker image).
-- Running anchor training steps on Vast (later, same lifecycle fits).
-- Replacing Hugging Face weight distribution.
+Live probe 2026-12-14 (`https://server.crowdgpt.net/fl/round_status`):
+`current_round 3645`, `round_duration_hours 3.0`, `clients_in_round 43`,
+`submitted_clients 21`, `activePools 28`, `poolSize 2`, `onlineQueueDepth 0`,
+`global_step 4969`, `hfStaleSteps 128`, `hfUploadSteps 20`,
+`objectiveGate.measured false`, `fallback legacy`.
 
-## Architecture
+A per-delta paired gate would need a standing GPU (~100 deltas/h × 36 s).
+Parked, not deleted from the record: the 2026-12-13 per-delta receipts are
+kept under "Superseded — per-delta design" in
+`vast-evaluator-poc/FINDINGS.md`.
+
+## 5. Gate sensitivity
+
+`judge_paired` decides on a margin of `max(1e-4, 3σ, bf16_band)`
+(`solo_check.py:87-124`; `DEFAULT_FLOOR = 1e-4`, `DEFAULT_SIGMAS = 3.0` at
+`solo_check.py:36-37`; `MIN_PAIRED_WINDOWS = 4` at `solo_check.py:227`),
+documented at ~2.1e-3 at n=4 and ~3.9e-3 at n=8 windows. That margin is far
+coarser than the current ~1e-4/update improvement since step 1500, so a
+paired per-delta gate belongs **next to** the geometric gate, never instead
+of it. The merged-model metric in this PoC has no gate role at all, so
+nothing runs beside or replaces `_legacy_cross_check_cohort`
+(`server.py:7380`, dispatched by `_cross_check_path()` `server.py:7234-7241`,
+default `CROWDGPT_GATE_FALLBACK = "legacy"` at `server.py:402`).
+`set_replay_evaluator` (`server.py:7286`) stays unwired — it has no
+production caller.
+
+## 6. Architecture
 
 ```
- clients ──upload──▶ coordinator (VPS, existing server.py)
-                        │  deltas staged in object store (R2/B2/S3)
-                        │  presigned GET URLs, TTL about 2h, sha256-bound
-                        ▼
-                   batching queue (in coordinator)
-                        │  trigger: 25 deltas OR 60 min OR round end
-                        ▼
-                   Vast lifecycle driver (coordinator)
-                        │  1. POST /api/v0/bundles/   search offers
-                        │  2. PUT  /api/v0/asks/{id}/ create instance
-                        │  3. poll GET /api/v0/instances/{id}/ until running
-                        │  4. POST /score/batch  (manifest below)
-                        │  5. DELETE /api/v0/instances/{id}/
-                        ▼
-                   Vast instance (Docker, evaluator image)
-                        │  pull base weights from public HF repo
-                        │  GET each delta via presigned URL, verify sha256
-                        │  score candidate vs base on fixed windows
-                        ▼
-                   verdicts ──▶ solo_check.judge_paired ──▶ survivors
-                                (coordinator)                greedy flags
+round end
+  -> driver rents one ephemeral Vast instance (cheapest viable offer)
+  -> instance clones the client repo, downloads the pinned HF revision
+  -> round_eval.py scores via tools/reproduce_eval.py (uniform self-check first)
+  -> JSON retrieved over SSH
+  -> instance destroyed in `finally`
 ```
 
-Phase 1 uses plain on-demand/interruptible instances driven by the REST API.
-Phase 2 (optional) migrates the same evaluator container to Vast Serverless
-with sessions for worker affinity; the `/score/batch` contract does not change.
+Files: `vast-evaluator-poc/vast_driver.py` (lifecycle),
+`vast-evaluator-poc/round_eval.py` (in-instance / local scorer),
+`vast-evaluator-poc/check_eval_contamination.py` (§10),
+`vast_search.py` (offer selection, §11; unchanged).
 
-## Batching
+## 7. Contract
 
-Per-delta or per-pool instances are wasteful: boot is 1–5 min and base weights
-are about 2 GB (bf16) to about 4 GB (fp32 checkpoint + engram) per cold start.
-Accumulate deltas and score in one warm session.
+`round_eval.py` emits exactly the keys the coordinator's `_round_eval`
+consumes (`server.py:4377-4415`): `loss`, `ciLow`, `ciHigh`, `windows`,
+`manifestSha256`, `modelSha256`, `source` — plus provenance: `repo`,
+`revision`, `globalStep`, `engramSha256`, `clientCommit`, `seed`, `tokens`,
+`gpu`, `seconds`, `secPerWindow`, `selfCheck`. `loss`/`ciLow`/`ciHigh` stay
+decimal strings (as `EvalReport` produces them); the coordinator does
+`float(loss)`.
 
-Trigger (whichever first): **25 deltas queued, 60 minutes elapsed, or round
-end.** At 50 clients × 6 rounds/day that is roughly one session per hour,
-about 25 deltas and about 200 window-scores (8 windows each) per session: a few minutes
-of compute inside an about 10-minute billed session.
+## 8. Coordinator integration gap (not in this PoC)
 
-In online aggregation mode this delays a pool's verdict by at most the batch
-interval; in round-end mode it aligns with aggregation for free.
+A working evaluator alone does **not** fill `heldoutLoss` in online mode.
+`heldoutLoss` is written by `PUB.end_round(..., heldout=held)`
+(`public_log.py:135-156`, writer at `:153`), fed by `_pub_round_end`
+(`server.py:4488-4496`) from `loss_ratchet_state["lastAcceptedLoss"]`, which
+is set only in round mode (`_finish_with_loss_check`, `server.py:5540-5541`;
+`held` from `server.py:5446`). In online mode it stays empty. The sidecar
+result reaches only `nutrition.json` (`_write_nutrition`
+`server.py:4417-4446`, gated on `ORCH is not None` at `server.py:4449`).
 
-## Evaluator contract
+The coordinator change is ~2 lines in `_pub_round_end`: once per round, call
+`_round_eval(held)` and pass its loss into `PUB.end_round(heldout=...)`.
+That change is maintainer-owned and out of this PoC. Note also that
+`_round_eval` posts `checkpoint: str(LATEST_CHECKPOINT_FILE)` (a local fp32
+path) while this scorer evaluates the published bf16 revision and ignores
+`checkpoint`; the two must be reconciled when wiring.
 
-`POST /score/batch` on the instance (existing `tools/eval_service.py` shape,
-extended):
+## 9. Model version and staleness
 
-```json
-{
-  "base": {
-    "hf_repo": "Vxtzq/Crowd-v1", "revision": "<step>",
-    "model_sha256": "…", "engram_sha256": "…", "dtype": "bf16"
-  },
-  "manifest": {"name": "ng-eval-v1", "sha256": "…", "windows": 8},
-  "items": [
-    {"delta_id": "…", "url": "<presigned, TTL about 2h>",
-     "sha256": "…", "tokens": 12345}
-  ]
-}
-```
+No hardcoded repo anywhere in the driver or scorer. The repo comes from the
+client (`HF_MODEL_REPO_ID`, `client.py:963`; server mirror
+`HF_REPO_ID = "Vxtzq/Crowd-v1.6"`, `server.py:285`) — the model in training
+changes, and `client.py` knows which one. The revision is pinned by HF
+commit sha, and every receipt records `modelSha256` / `engramSha256` plus
+`globalStep` from `training_state.json` at that revision. (`reproduce_eval.py`
+hardcodes `revision="main"`, which is why the scorer downloads the pinned
+weights itself and passes explicit paths.)
 
-Response: per item, the per-window losses of (base + delta) on the manifest
-windows, plus base-weight per-window losses when the base step changed since
-the last batch (coordinator caches them; paired judging needs both vectors).
-Non-finite candidate loss is reported per item, never as a batch failure.
+Published weights lag the live model: at probe time `hfStaleSteps 128`,
+`hfUploadSteps 20`. Uploads happen at `HF_UPLOAD_MAX_STEPS = 20` +
+`HF_UPLOAD_MIN_INTERVAL_S` 25 min, or `HF_UPLOAD_INTERVAL_HOURS = 2`
+(`server.py:4956-4983`, `:286-287`); `AGG_CHECKPOINT_EVERY = 10` at
+`server.py:396`. Record the lag (`globalStep` vs live `global_step`) with
+every receipt; a per-round number is a number about the last published
+revision, not the live weights.
 
-The instance applies each delta to the base, scores, and discards it — one
-candidate resident at a time. Verdict math stays on the coordinator in
-`solo_check` (stdlib-only, already tested): paired margin
-`max(1e-4, 3σ of paired deltas, bf16_band)`, ≥4 windows required for a verdict
-to count as measured (`MIN_PAIRED_WINDOWS`).
+## 10. Contamination
 
-Manifest prerequisite: `tools/eval_local.py` must become standalone (issue
-#67): bundle a fixed, hash-pinned held-out manifest (WikiText-2 test windows +
-a never-handed-out slice of the training corpus) instead of importing
-`crowdgpt_ng` from a sibling checkout.
+`ng-eval-v1` was built from `Vxtzq/CrowdGPT-Pending` @
+`a187a481d38c5c305e9183ed1e84b458928e0d89` (42 files in
+`eval/ng-eval-v1/sources.json`, with `path`/`bytes`/`tokens`/`shard` and no
+per-file sha256). The dataset is public and a listed path still resolves at
+`main`, so overlap with training data cannot be ruled out from `sources.json`
+alone. Check via `vast-evaluator-poc/check_eval_contamination.py`, with its
+stated limit: presence in Pending does not prove non-merge and byte identity
+cannot be checked because `sources.json` records no per-file sha256.
 
-## Offer selection
+Durable fix: `ng-eval-v2` reserving whole chunk indices through
+`dataset_info["validChunkIndices"]` / `_reconcile_chunk_indices`
+(`server.py:3039-3098`, `:1478`). That is server-side and out of this PoC.
 
-Live-priced marketplace; query at batch time, never hardcode an offer:
+## 11. Offer selection
 
-```json
-POST https://console.vast.ai/api/v0/bundles/
-{
-  "verified": {"eq": true}, "rentable": {"eq": true},
-  "num_gpus": {"eq": 1},
-  "gpu_ram": {"gte": 8000},
-  "reliability": {"gt": 0.99},
-  "inet_down_cost": {"lt": 0.01},
-  "direct_port_count": {"gte": 1},
-  "order": [["dlperf_per_dphtotal", "desc"]],
-  "type": "bid", "limit": 10
-}
-```
+Unchanged `vast_search.py` policy: no `gpu_name` filter; `gpu_ram ≥ 8000`,
+`reliability > 0.99`, `inet_down_cost < 0.01`, `direct_port_count ≥ 1`;
+among offers with `dlperf ≥ 10`, cheapest `dph_total`. Market notes from
+the 2026-12-13 probes still hold: sorting by `dlperf_per_dphtotal` selects
+oversized cards (5090-class) that evaluator sessions would mostly idle on;
+`inet_down_cost` varies ~20× between hosts, so the bandwidth ceiling is a
+budget requirement, not an optimization; the marketplace was NVIDIA-only
+at probe time (`gpu_arch=amd`/`intel` returned zero rentable offers).
 
-Deliberately **no `gpu_name` filter**: the acceptance criteria are capability
-and price, not a vendor. Filters that matter, in order: `reliability > 0.99`
-(host quality), `inet_down_cost` ceiling (bandwidth price varies about 20x
-between hosts and is the dominant cost — see Costs), `gpu_ram ≥ 8000` MB
-(bf16 weights+engram ≈2 GB + workspace; fp32 ≈4 GB), then best
-`dlperf_per_dphtotal` / cheapest `dph_total`. Prefer `bid` (interruptible
-≈ $0.043/hr at time of writing) with retry on a fresh offer; fall back to
-`on-demand` (≈ $0.06/hr) after a preemption. Offer search is unauthenticated;
-create/destroy use a scoped coordinator API key.
+## 12. Failure and fallback
 
-Vendor handling: read `gpu_arch` (`nvidia`/`amd`) from the chosen offer and
-select the container image accordingly — CUDA torch image for NVIDIA, ROCm
-torch image for AMD. The evaluator code only touches the `torch.cuda.*` API
-surface, which ROCm satisfies, and scoring is paired *within one device*
-(base and candidate on the same card), so vendor numeric differences mostly
-cancel; the bf16 band is still measured per deployment as in PR #26. Note:
-a live probe at design time found zero rentable AMD **and zero Intel**
-offers on Vast (`gpu_arch=amd` and `gpu_arch=intel` both returned nothing,
-even unfiltered) — in practice the marketplace was NVIDIA-only that day, but
-nothing in the query or the contract assumes it, so AMD/Intel supply is
-picked up for free if it appears. Intel is not hypothetical on the client
-side: `client.py` already has a full XPU backend path (`torch.xpu` device
-selection, VRAM budgeting, bf16 gating, `--backend xpu`), though the project
-README still marks real Arc hardware as unverified. An Intel evaluator would
-add a third image variant (torch XPU build) selected the same way. A
-CPU-only offer is the degenerate case of the same policy and is acceptable
-as a last resort (slow, but the batch contract and fallbacks already
-handle it).
+No gate depends on the scorer, so failure means no number — the round
+proceeds exactly as today. The driver polls SSH for `/root/round_eval.json`
+with a 1800 s deadline, then prints the tail of the in-instance log and
+destroys the instance anyway. Destroy stays in `finally`; cancelling the
+driver bypasses it (lesson from 2026-12-13, see FINDINGS), so destroy
+explicitly via the API if a run is interrupted.
 
-Instance hygiene: Docker image with the evaluator (per-arch tag),
-`onstart` callback or poll `actual_status` with a timeout that treats
-`exited`/`offline`/`unknown` as terminal (destroy and retry a different
-offer — never poll forever while storage bills accumulate).
+## 13. Cost at the real cadence
 
-## Data flow and credentials
+Per session ≈ 195 s boot (measured 2026-12-13) + ~2 GB weight download +
+~18 s build + 64 windows × ~4.45 s ≈ 285 s ≈ 500 s ≈ 0.14 GPU-h.
+Rounds/day = 24 / `round_duration_hours` (3.0 → 8/day).
+GPU-h/mo ≈ 0.14 × 8 × 30 ≈ 34 → ≈ $1.9 at $0.055/hr.
+Bandwidth ≈ 2.05 GB × 240 ≈ 492 GB/mo → ≈ $2 at $0.004/GB, ≈ $26 at
+$0.052/GB. Total ≈ **$4–27/mo**, bandwidth-dominated, with
+`inet_down_cost < 0.01` keeping it at the low end. The old $14/mo
+per-delta figure is **withdrawn**.
 
-- Deltas live in the object store behind the existing grant design
-  (`orchestrator/objects.py`): the coordinator mints **presigned single-object
-  GET URLs, TTL ≈ batch lifetime (≤2 h), SHA-256-bound**. The worker verifies
-  SHA-256 before scoring. No bucket credentials in Vast account settings, no
-  Cloud Sync credential copying onto hosts for this path.
-- Base weights come from the public HF repo over plain HTTPS — no token.
-- The instance holds no coordinator secrets. Its injected
-  `CONTAINER_API_KEY` can only start/stop/destroy itself.
-- Coordinator-side Vast API key is scoped and lives only in the coordinator's
-  environment. Prefer Secure Cloud hosts when available at similar price.
-- Failure to verify a delta's SHA-256, or a non-finite delta, rejects that
-  delta only.
+## 14. Rollout
 
-Presigned URLs cannot be revoked before expiry; short TTLs plus per-object
-binding are the mitigation. A leaked URL exposes one delta's weights — low
-sensitivity by design.
+- **P0 (this PoC):** merged-checkpoint scorer + receipts on
+  `poc/vast-evaluator` (fork branch).
+- **P1 (maintainer-owned):** coordinator records the number —
+  `_pub_round_end` → `PUB.end_round(heldout=...)` (§8).
+- **P2:** `ng-eval-v2` reserved chunks (§10).
+- **Parked:** per-delta paired gate (needs a standing GPU:
+  ~100 deltas/h × 36 s, §4–§5).
 
-## Failure and fallback policy
+## 15. Open questions
 
-Priority order for a batch:
-
-1. Score on Vast (bid first; one retry on a fresh offer after preemption,
-   then one on-demand attempt).
-2. If all attempts fail in about 15 min: fall back to today's behavior for those
-   deltas — geometric legacy cross-check for the affected pools
-   (`CROWDGPT_GATE_FALLBACK=legacy` semantics), log `objective_gate: degraded`
-   via the existing `PUB.event` path, and surface it in
-   `/fl/round_status:objectiveGate`. Never accept unmeasured merely because
-   the evaluator is down.
-
-Kill switches / budgets (env, coordinator-side):
-
-- `CROWDGPT_VAST_EVALUATOR=off` — disable entirely (instant revert to legacy).
-- `CROWDGPT_VAST_MAX_MONTHLY_USD` — coordinator tracks estimated spend
-  (`dph_total × billed seconds` + bandwidth bytes × host rates); at cap, stop
-  renting and degrade to legacy with a loud log line.
-- Per-session hard timeout (30 min): destroy regardless of state.
-
-## Costs at about 50 clients (estimates, live rates 2026-12)
-
-Assumes 50 deltas/round, 6 rounds/day, 8 windows/delta, bf16 base weights
-(about 2 GB/session), sparse deltas (about 48 MB).
-
-| Cadence | GPU-hrs/mo | Compute | Bandwidth (about $0.005/GB) | Total |
-|---|---|---|---|---|
-| Per round (4 h) | about 29 | about $1.7 | about $4 | **about $6/mo** |
-| Hourly | about 73 | about $4.4 | about $9 | **about $14/mo** |
-| Every 30 min | about 134 | about $8.4 | about $17 | **about $25/mo** |
-| Always-on 3060 | 730 | about $44 | about $2 | about $46/mo |
-
-Bandwidth dominates and is host-dependent: at $0.052/GB (expensive hosts)
-the hourly pattern balloons to about $100/mo — hence the `inet_down_cost` filter
-is a correctness requirement for the budget, not an optimization. Dense
-deltas (1.3 GB) multiply delta ingress about 27x; the sparse codec is already the
-server default (`CLIENT_CODEC="sparse"`) and this design assumes it.
-
-## Rollout
-
-1. **P0 (prerequisite, no Vast):** standalone `eval_local` + bundled manifest
-   (issue #67); evaluator image builds and scores a published checkpoint on
-   CPU/GPU locally; `/score/batch` contract tests with a tiny fixture model.
-2. **P1:** coordinator-side Vast driver (search/create/poll/destroy) behind
-   `CROWDGPT_VAST_EVALUATOR`, mocked-API unit tests in the style of
-   `tests/test_solo_check.py`; shadow mode: score batches, log verdicts,
-   apply nothing (compare against legacy outcomes for a week).
-3. **P2:** enforcing mode: objective verdicts replace legacy for scored
-   batches; fallback ladder per above; `/fl/round_status` reports measured
-   counts; spend tracking against the monthly cap.
-4. **P3 (optional):** Vast Serverless + sessions migration; per-delta
-   streaming instead of hourly batches if online-mode latency matters;
-   anchor-step sessions reusing the same lifecycle.
-
-## Open questions
-
-- Windows per delta: 8 (margin ≈3.9e-3) vs 4 (minimum viable, margin ≈2.1e-3,
-  half the compute — but compute is not the dominant cost; keep 8).
-- bf16 vs fp32 base on the evaluator: bf16 halves weight-download bandwidth;
-  measured bf16 band (1e-6…3.4e-5, PR #26) sits well inside the paired
-  margin. Use bf16, keep `bf16_band` reporting.
-- Who holds the object-store bucket long-term if Phase 2 (Workers/R2) also
-  lands: evaluator reads must keep working with presigned URLs from either
-  backend — the grant shape in `objects.py` is the contract either way.
+- Windows per round: 64 default (±0.01 nats per `docs/NG_EVAL_SET.md`).
+  Fewer windows = cheaper, wider CI; more = tighter CI, linear cost.
+- bf16 published files: the scorer evaluates the published bf16 weights,
+  not the live fp32 model; is that the number #67 wants next to training
+  loss, or should it be labelled as such (it is, via `revision`)?
+- Cadence: score every round, or every published HF revision (uploads are
+  already step/interval-gated, §9)? Every-revision scoring decouples cost
+  from round duration.

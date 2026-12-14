@@ -1,11 +1,110 @@
-# Vast evaluator PoC — findings (draft for PR/issue comment)
+# Vast evaluator PoC — findings
 
-Status: local steps done; **live lifecycle test passed 2026-12-13**, and the
-**SSH result-retrieval hop + a real-data perf run are proven** (see "SSH
-retrieval" and "Real-data perf" below). Production hardening (canary
-probes, spot re-verification, published image) remains design-stage.
+Status: revised 2026-12-14 after #67 feedback. The per-delta design is
+retired; the PoC now scores the published merged checkpoint once per round
+(rent → score one checkpoint → destroy, no deltas, no gate). Local merged-
+checkpoint receipt and contamination check pass (below). A new live
+merged-checkpoint run was **not** executed this session — no Vast key was
+available (`op` not signed in, no `VAST*` env/file; driver exits before
+creating any instance) — so the live lifecycle evidence remains the
+2026-12-13 receipt under "Superseded — per-delta design".
 
-## Live receipt (2026-12-13)
+## Revised PoC (merged checkpoint)
+
+Local scorer receipt, 2026-12-14 (`--count 2 --device cpu`, no renting;
+`approx_compute_cost_usd=0.0` — nothing rented). CPU wall-time
+(`secPerWindow` 119.865 s) is not comparable to the GPU figure below;
+scoring on rented hardware uses the GPU path by default.
+
+```json
+{
+  "source": "vast_round_eval",
+  "repo": "Vxtzq/Crowd-v1.6",
+  "revision": "79feeb1710f71db6d42eb1c708d2eb638a30ec09",
+  "globalStep": 4979,
+  "modelSha256": "678ac0a088b0839cbb4a43ea240980b5f6e269ada7daeceadde5340224a64238",
+  "engramSha256": "e3293bad478ae9b25109eadde8f7d2310f8c23e114e7b8dc87a3fe37f6ce74e7",
+  "clientCommit": "ba81babfb21c31f3f8886e7908a487bac9d77f1e",
+  "manifestName": "ng-eval-v1",
+  "manifestSha256": "be70f2cb3c7c597cd00cf0c58646e47f46059fb93660ae38e64c77c7de85bfcc",
+  "modelId": "crowdgpt-client-4.30",
+  "windows": 2,
+  "tokens": 4096,
+  "seed": 0,
+  "loss": "4.432942",
+  "ciLow": "4.375310",
+  "ciHigh": "4.490574",
+  "gpu": "AMD Radeon RX 7900 XT",
+  "seconds": {"download": 350.575, "score": 239.731, "total": 599.121},
+  "secPerWindow": 119.865,
+  "selfCheck": {"loss": "11.929284", "expectedLoss": "11.929284", "matchesExpected": true}
+}
+```
+
+Fields, as required: `revision` 79feeb17…, `globalStep` 4979, `loss`
+4.432942, `ciLow` 4.375310, `ciHigh` 4.490574, `windows` 2 (local smoke
+count; production default 64), `secPerWindow` 119.865 (CPU),
+`modelSha256` 678ac0a0…, `engramSha256` e3293bad…, `clientCommit`
+ba81babf…, `manifestSha256` be70f2cb…, `gpu` AMD Radeon RX 7900 XT (name
+reported via the torch CUDA API; scoring was explicitly `--device cpu`),
+`seconds` download 350.575 / score 239.731 / total 599.121,
+`approx_compute_cost_usd` 0.0 (local). The uniform self-check matches
+ln(vocab_size) exactly, so the harness itself is sane before any client
+weights are scored.
+
+Contamination check, 2026-12-14 (`check_eval_contamination.py`, exit 0):
+
+```
+dataset: Vxtzq/CrowdGPT-Pending sha=092b1f38889cb5fe3d0ddba0a0ab9681a22b84eb revision=main
+verdict: 42/42 present, 0 size_changed, 0 missing, 0 error — all present and size-unchanged
+Limit: presence in Pending does not prove non-merge and byte identity cannot be checked because sources.json records no per-file sha256.
+```
+
+Dry-run, 2026-12-14: `chosen offer id=63745291 GB10 arch=nvidia
+dph_total=$0.0170 down=$0.0026/GB loc=Cyprus, CY`, then `dry-run: no
+instance created`. Live attempt same day reached offer selection and
+exited with `VAST_API_KEY/VASTAI_API_KEY not set` **before**
+`create_instance` — no instance was rented and nothing was stranded.
+
+## What changed and why
+
+| #67 point | Change that answers it |
+|---|---|
+| Load: ~1,130 deltas/24 h (~100/h) saturates one A4000 at 36 s/delta | Per-delta path deleted (`evaluator_server.py`, `perf_test.py`, `test_poc_local.py` removed); scorer runs once per round on the merged checkpoint instead |
+| Timing: pools apply online ~7 s after passing (~50 updates/h), no batch interval | No verdict to deliver late — the number is observational, retrieved after the round; driver polls SSH up to 1800 s |
+| Gate sensitivity: paired margin ~3.9e-3 at 8 windows vs ~1e-4/update | Merged-model metric has no gate role; `judge_paired` path parked, geometric gate untouched, `set_replay_evaluator` stays unwired |
+| Scope: build "rent, score one checkpoint, destroy" first | `vast_driver.py --round-eval` + `round_eval.py`; keys match `_round_eval`'s contract exactly (see design §7) |
+| Model version: v1 → v1.6 drift, hardcoded repo | No hardcoded repo/revision: repo from `client.py` `HF_MODEL_REPO_ID`, revision pinned by HF sha, `modelSha256`/`engramSha256`/`globalStep` in every receipt |
+| Contamination: ng-eval-v1 sources public in Pending | `check_eval_contamination.py` (42/42 present, size-unchanged) with its stated limit; durable fix is ng-eval-v2 reserved chunks (design §10) |
+
+## To re-run
+
+Local scorer (no renting, ~2 GB one-time download):
+
+```
+PY vast-evaluator-poc/round_eval.py --client-repo D:/development/CrowdGPT --count 2 --device cpu --weights-dir C:/Users/chris/AppData/Local/Temp/round_eval_weights --out C:/Users/chris/AppData/Local/Temp/round_eval_local.json
+```
+
+Contamination:
+
+```
+PY vast-evaluator-poc/check_eval_contamination.py --client-repo D:/development/CrowdGPT
+```
+
+Live (needs a Vast key, e.g. via 1Password Environments with op ≥2.33):
+
+```
+op run --environment <environment-id> -- PY vast-evaluator-poc/vast_driver.py --live --round-eval --count 64 --type bid
+```
+
+`PY` = `C:/Users/chris/AppData/Local/CrowdGPT/.venv/Scripts/python.exe`
+(has torch + requests; `paramiko` needed for SSH retrieval).
+
+## Superseded — per-delta design
+
+Kept as history; the files named here no longer exist on this branch.
+
+### Lifecycle receipt (2026-12-13) — proved rent/destroy works; retired with per-delta mode
 
 ```
 chosen offer id=64823095 RTX 4060 Ti arch=nvidia dph_total=$0.0548 down=$0.0026/GB loc=South Korea, KR
@@ -16,36 +115,24 @@ destroyed instance 65723083
 elapsed_s=210.6 approx_compute_cost_usd=0.0032 (excludes bandwidth/storage)
 ```
 
-- Key delivered via 1Password Environments (`op run --environment …`,
-  op 2.43.0 local binary in `/.op-local/` — the system CLI 2.32.1 lacks the
-  `--environment` flag; value never printed).
-- Bid (interruptible) 4060 Ti, 16 GB, at $0.0548/hr all-in at selection.
-  Boot-to-running 195 s (image pull dominates; warm sessions in production
-  would reuse a cached image/volume). Total billed compute ≈ $0.003.
-- Honest limit: the in-instance self-test result file was **not retrieved**
-  in that run — proving the evaluator executed was out of scope for the
-  lifecycle PoC (destroy-in-finally). Retrieval was proven separately
-  (next section).
+Proved: cheapest-viable offer selection, boot-to-running 195 s, destroy in
+`finally`. Retired because the workload it served (per-delta scoring) does
+not fit the real load/timing (see table above); the lifecycle machinery
+itself is reused unchanged by `--round-eval`.
 
-## SSH retrieval (2026-12-13, second live run)
+### SSH retrieval receipt (2026-12-13) — proved results come back over SSH; reused
 
-The API exposes **no SSH password field** on instances, and an account with
-no registered keys cannot SSH in at all (probe run: RTX 3080 Ti instance
-65723781, cleanly destroyed, SSH auth failed). The working route is
-account-level keys: `POST /api/v0/ssh` with a public key applies to new
-instances. The driver now supports this end-to-end (`--perf` registers
-`vast-evaluator-poc/ssh_poc_key.pub` first; the matching private key stays local and
-gitignored) and retrieves in-instance result files over SSH. Serverless
-sessions remain an alternative hop for production.
+The API exposes no SSH password field; an account with no registered keys
+cannot SSH in at all (probe instance 65723781, cleanly destroyed, SSH auth
+failed). Working route: `POST /api/v0/ssh` with a public key applies to new
+instances; the driver registers `ssh_poc_key.pub` and retrieves in-instance
+result files over SSH. This hop is exactly what `--round-eval` polls for
+`/root/round_eval.json`.
 
-## Real-data perf run (2026-12-13, RTX A4000 instance 65724471)
+### Real-data perf receipt (2026-12-13) — proved ~4.45 s/window on GPU; retired as a gate design
 
-`vast-evaluator-poc/perf_test.py` ran **in-instance** against production code: published
-Crowd-v1 bf16 weights from HF (`model_bf16.safetensors` +
-`engram_bf16.safetensors`, about 2 GB) and 16 `ng-eval-v1` held-out windows
-(seq_len 2048) via `crowdgpt_ng.loss_gate.client_logits_from_arrays` +
-`crowdgpt_ng.eval.evaluate`, then a candidate = base + seeded Gaussian
-noise (σ=1e-3; a throughput stand-in with real shapes/forward passes):
+`perf_test.py` ran in-instance on a rented RTX A4000 (instance 65724471)
+against the published bf16 weights and 16 ng-eval-v1 windows:
 
 ```json
 {
@@ -64,106 +151,19 @@ noise (σ=1e-3; a throughput stand-in with real shapes/forward passes):
 }
 ```
 
-Reading: **about 4.5 s per window** at batch size 1 on a mid-grade card
-(base pass carries warmup; candidate pass ran faster, so treat ±25%).
-An hourly batch of 25 deltas × 8 windows/objective ≈ 200 windows ≈
-15 min of scoring + about 18 s model build — about $0.02/session compute at
-about $0.07/hr, consistent with the about $14/mo estimate below. The noise
-candidate's loss moved +0.0153, i.e. the pipeline does measure candidate
-weights end-to-end (it is not echoing the base).
+Proved the pipeline measures real weights end-to-end at ~4.5 s/window.
+Retired as a per-delta gate design: 100 deltas/h × 8 windows × 4.45 s
+saturates one A4000 continuously, and a paired margin of ~3.9e-3 at
+8 windows is far coarser than the ~1e-4/update improvement. The 4.45
+s/window figure is reused for the per-round cost estimate (design §13);
+the old ~$14/mo per-delta cost figure is withdrawn. The first driver job
+was cancelled manually after the `safetensors` crash (below); the instance
+was destroyed explicitly via the API — cancelling the driver bypasses its
+destroy-in-`finally` discipline.
 
-Two bugs found and fixed by this run (both in the PoC harness, not
-production code): the stock PyTorch image lacks the `safetensors`
-package (driver `onstart` now `pip install`s it), and `perf_test.py`
-passed `bootstrap_iterations=0`, which `evaluate()` rejects (now 100).
-The first driver job was cancelled manually after the `safetensors`
-crash left it polling for a result that would never arrive; the instance
-was then destroyed explicitly via the API (65724471) — a reminder that
-cancelling the driver bypasses its destroy-in-`finally` discipline.
+## Harness-bug notes (still relevant)
 
-## What was built (`vast-evaluator-poc/`)
-
-- `vast_search.py` — unauthenticated live offer search against
-  `POST https://console.vast.ai/api/v0/bundles/`, vendor-agnostic
-  (no `gpu_name` filter; `gpu_ram`, reliability, bandwidth-cost filters).
-- `vast_driver.py` — lifecycle driver: search → create (`PUT /asks/{id}/`)
-  → poll `actual_status` → destroy in a `finally` (no rent-and-strand path).
-  Dry-run by default; `--live` requires a scoped API key.
-- `evaluator_server.py` — `POST /score/batch`: downloads each delta from a
-  presigned-style URL, verifies SHA-256, returns per-window losses.
-  `--fixture` mode is a deterministic stand-in scorer for plumbing tests;
-  real mode wires `tools/eval_local.py`.
-- `test_poc_local.py` — local end-to-end plumbing test (delta file server
-  standing in for R2/B2 presigned GETs).
-
-Local test result (run 2026-12-13):
-
-```
-mode: fixture
-good:    mean_delta=-0.0200 margin=0.0001 accepted=True
-poison:  mean_delta=+0.5000 margin=0.0001 accepted=False
-corrupt: rejected pre-scoring (sha256_mismatch)
-PASS
-```
-
-Verdicts use the production rule (`solo_check.judge_paired`), so the
-coordinator-side half of the design is exercised against real code.
-
-## Live market snapshot (unauthenticated search, same day)
-
-Selection policy matters more than headline GPU rates:
-
-- Cheapest viable picks at query time: RTX A4000 (16 GB) at
-  $0.0575/hr interruptible / $0.0668/hr on-demand, bandwidth $0.004/GB,
-  Japan — found by cheapest-`dph_total` subject to a 3060-class perf floor.
-  Sorting purely by `dlperf_per_dphtotal` instead selects oversized cards
-  (5090 at $0.40–0.49/hr) that evaluator sessions would mostly idle on.
-- `inet_down_cost` varies about 20x between hosts ($0.0026–$0.052/GB in probes).
-  At the expensive end, repeated base-weight downloads dominate the whole
-  budget; the filter ceiling is a budget requirement, not an optimization.
-- `gpu_arch=amd` and `gpu_arch=intel` both returned **zero** rentable offers
-  (even unfiltered). The marketplace was NVIDIA-only at probe time; the
-  query/contract stay vendor-agnostic and branch on `gpu_arch` for the
-  container image (CUDA / ROCm / XPU torch builds).
-
-## Cost re-estimate at about 50 clients
-
-Batched sessions (25 deltas or 60 min trigger), bf16 weights (about 2 GB/session),
-sparse deltas (about 48 MB): hourly cadence about $14/mo all-in at mid-grade
-bandwidth pricing ($4.4 compute + about $9 bandwidth); per-round about $6/mo.
-See `docs/VAST_EVALUATOR_DESIGN.md` for the full table and sensitivities
-(dense deltas multiply delta ingress about 27x).
-
-## To re-run the live step
-
-1. Scoped Vast API key via 1Password Environment `<your-environment-id>`
-   (`VASTAI_API_KEY`), injected with `op run --environment …` — requires
-   op CLI ≥2.33 for the `--environment` flag (2.43.0 binary in `/.op-local/`).
-2. `python vast-evaluator-poc/vast_driver.py --live --evaluator-onstart` — rents for
-   minutes, destroys in `finally`, prints elapsed time and estimated
-   compute cost.
-3. `python vast-evaluator-poc/vast_driver.py --live --perf --type bid` — real-data perf
-   run: registers the PoC SSH pubkey, clones the client repo in-instance,
-   downloads HF bf16 weights, scores ng-eval-v1 windows, fetches
-   `/root/perf_result.json` over SSH, destroys.
-
-## Draft comment for CrowdGPT-Server#26 / #67
-
-> PoC update on the “who owns the replay” question from #26 and the
-> held-out-eval blocker in #67: I prototyped renting the evaluator as an
-> ephemeral Vast.ai instance instead of putting a GPU on the coordinator
-> host. Local plumbing is proven (presigned delta URLs → batched scoring →
-> `judge_paired` verdicts; poison and corrupt-sha deltas rejected), and the
-> live lifecycle is proven too: rented an interruptible RTX 4060 Ti at
-> $0.0548/hr via the API, boot-to-running in 195 s, destroyed cleanly —
-> total compute ≈ $0.003. At 50 clients a batched hourly evaluator is
-> about $14/mo all-in, dominated by bandwidth rather than GPU time. A real-data
-> run on a rented RTX A4000 scored the published bf16 weights over
-> ng-eval-v1 windows at about 4.5 s/window (batch 1), and results were retrieved
-> from inside the instance over SSH (account SSH keys register via the API;
-> instances expose no password). Design:
-> `docs/VAST_EVALUATOR_DESIGN.md`, harness and receipts in `vast-evaluator-poc/`.
-> Remaining: a published evaluator image and production hardening (canary
-> probes, spot re-verification). Fallback when the evaluator
-> is down stays the legacy geometric gate — this never weakens today's
-> posture.
+- The stock PyTorch image lacks the `safetensors` package → onstart still
+  `pip install -q safetensors` in `round_eval_onstart`.
+- `bootstrap_iterations=0` is rejected by `evaluate()` → the scorer uses
+  `reproduce_eval` defaults and does not pass it.
