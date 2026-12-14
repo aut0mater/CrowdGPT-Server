@@ -131,9 +131,11 @@ revision, not the live weights.
 `ng-eval-v1` was built from `Vxtzq/CrowdGPT-Pending` @
 `a187a481d38c5c305e9183ed1e84b458928e0d89` (42 files in
 `eval/ng-eval-v1/sources.json`, with `path`/`bytes`/`tokens`/`shard` and no
-per-file sha256). The dataset is public and a listed path still resolves at
-`main`, so overlap with training data cannot be ruled out from `sources.json`
-alone. Check via `vast-evaluator-poc/check_eval_contamination.py`, with its
+per-file sha256). Chronology per #67: ng-eval-v1 was built from Pending on
+15 Nov; the last training chunk was added on 8 Nov — so the set should still
+be clean, and stops being clean once pending files get merged. The dataset
+is public and a listed path still resolves at `main`, so overlap with
+training data cannot be ruled out from `sources.json` alone. Check via `vast-evaluator-poc/check_eval_contamination.py`, with its
 stated limit: presence in Pending does not prove non-merge and byte identity
 cannot be checked because `sources.json` records no per-file sha256.
 

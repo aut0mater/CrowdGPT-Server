@@ -23,16 +23,18 @@ The scorer emits exactly the keys `_round_eval` consumes (`loss`, `ciLow`,
 `ciHigh`, `windows`, `manifestSha256`, `modelSha256`, `source`) plus
 provenance.
 
-Receipt from a local run of the same scorer (count=2 smoke, CPU; a fresh
-live merged-checkpoint run needs a keyed session — the live lifecycle
-receipt is the 2026-12-13 one, 195 s boot, ~$0.003 compute):
+Live receipt from a rented RTX 3070 Ti (instance destroyed after;
+635 s end-to-end, $0.0096 compute):
 
-- repo `Vxtzq/Crowd-v1.6`, revision `79feeb1710f71db6d42eb1c708d2eb638a30ec09`,
-  `globalStep` 4979 (the receipt records the published revision's step
-  every time, so the lag vs live is visible)
-- loss 4.432942 (CI 4.375310–4.490574), `modelSha256` 678ac0a0…,
-  `engramSha256` e3293bad…, `manifestSha256` be70f2cb…, client commit
-  ba81babf…; uniform self-check matches ln(vocab_size) exactly
+- repo `Vxtzq/Crowd-v1.6`, revision `2366415fca85fe9cf61c8267b500c7daeffd867c`,
+  `globalStep` 5088 — the receipt records the published revision's step
+  every time, so the lag vs live is visible (an earlier local run pinned
+  `79feeb17…` @ 4979; the pin tracks publishes)
+- loss 4.630999 (CI 4.569920–4.690385) over 64 windows / 131,072 tokens,
+  `modelSha256` 5cb55520…, `engramSha256` 549d4419…,
+  `manifestSha256` be70f2cb…, client commit ca04a210…
+- 3.349 s/window on GPU (214 s scoring call) — your ~5 min for 64 windows
+  checks out; uniform self-check matches ln(vocab_size) exactly
 
 Model version is no longer hardcoded anywhere: repo from `client.py`'s
 `HF_MODEL_REPO_ID`, revision pinned by HF commit sha, hashes +
@@ -40,10 +42,13 @@ Model version is no longer hardcoded anywhere: repo from `client.py`'s
 
 Contamination check (`check_eval_contamination.py`, exit 0): verdict:
 42/42 present, 0 size_changed, 0 missing, 0 error — all present and
-size-unchanged at Pending `main` (dataset sha 092b1f38…). Stated limit:
-presence in Pending does not prove non-merge and byte identity cannot be
-checked because sources.json records no per-file sha256. Durable fix is
-ng-eval-v2 reserved chunks — server-side, yours to schedule.
+size-unchanged at Pending `main` (dataset sha 092b1f38…). With your
+chronology — ng-eval-v1 built from Pending on 15 Nov, last training chunk
+added 8 Nov, so clean until pending files merge — that's consistent with
+not-yet-merged today. Stated limit: presence in Pending does not prove
+non-merge and byte identity cannot be checked because sources.json records
+no per-file sha256. Durable fix is ng-eval-v2 reserved chunks —
+server-side, yours to schedule.
 
 Cost at the real cadence (8 rounds/day at `round_duration_hours` 3.0):
 per session ≈ 500 s ≈ 0.14 GPU-h → ≈ $1.9/mo compute at $0.055/hr;

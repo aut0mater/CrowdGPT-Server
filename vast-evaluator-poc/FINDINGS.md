@@ -2,19 +2,64 @@
 
 Status: revised 2026-12-14 after #67 feedback. The per-delta design is
 retired; the PoC now scores the published merged checkpoint once per round
-(rent → score one checkpoint → destroy, no deltas, no gate). Local merged-
-checkpoint receipt and contamination check pass (below). A new live
-merged-checkpoint run was **not** executed this session — no Vast key was
-available (`op` not signed in, no `VAST*` env/file; driver exits before
-creating any instance) — so the live lifecycle evidence remains the
-2026-12-13 receipt under "Superseded — per-delta design".
+(rent → score one checkpoint → destroy, no deltas, no gate). Live merged-
+checkpoint receipt (64 windows, GPU), local receipt, and contamination
+check all pass (below). First live attempt 2026-12-14 failed pre-rent with
+HTTP 400 `duplicate` on SSH-key registration (key already on the account);
+`register_ssh_key` is now idempotent (GET-then-skip) and the re-run passed.
 
 ## Revised PoC (merged checkpoint)
 
+Live receipt, 2026-12-14 (RTX 3070 Ti instance 65910470, `--count 64`):
+
+```
+chosen offer id=65391733 RTX 3070 Ti arch=nvidia dph_total=$0.0544 down=$6.51e-05/GB loc=New Jersey, US
+ssh pubkey already registered (ssh_poc_key.pub)
+created instance 65910470
+running after 164s: ssh ssh4.vast.ai:25342 status=running
+destroyed instance 65910470
+elapsed_s=635.0 approx_compute_cost_usd=0.0096 (excludes bandwidth/storage)
+```
+
+Bandwidth on this host was $0.000065/GB × ~2.3 GB ≈ $0.0002, so all-in
+≈ $0.0098 for the session. The fetched `/root/round_eval.json`:
+
+```json
+{
+  "source": "vast_round_eval",
+  "repo": "Vxtzq/Crowd-v1.6",
+  "revision": "2366415fca85fe9cf61c8267b500c7daeffd867c",
+  "globalStep": 5088,
+  "modelSha256": "5cb5552090ea9d6a71ac9cdcedf50e9fe8b3726f6cccf4351129728a3f79bff0",
+  "engramSha256": "549d4419a5c7158bcd7c6087efcb077fe5ce6fd6a16946d9aa133e2fc38b9165",
+  "clientCommit": "ca04a2107c68ccc655cb961cd0ba12e539d0a72a",
+  "manifestName": "ng-eval-v1",
+  "manifestSha256": "be70f2cb3c7c597cd00cf0c58646e47f46059fb93660ae38e64c77c7de85bfcc",
+  "modelId": "crowdgpt-client-4.30",
+  "windows": 64,
+  "tokens": 131072,
+  "seed": 0,
+  "loss": "4.630999",
+  "ciLow": "4.569920",
+  "ciHigh": "4.690385",
+  "gpu": "NVIDIA GeForce RTX 3070 Ti",
+  "seconds": {"download": 243.286, "score": 214.306, "total": 468.722},
+  "secPerWindow": 3.349,
+  "selfCheck": {"loss": "11.929284", "expectedLoss": "11.929284", "matchesExpected": true}
+}
+```
+
+Scoring used the GPU (no `--device` passed in-instance → CUDA auto-detect;
+3.349 s/window vs 119.865 s/window for the CPU local run below). This is
+the maintainer's "~5 minutes for 64 windows, once per round" claim,
+measured: 214.3 s scoring call, 635 s rented session end-to-end.
+
 Local scorer receipt, 2026-12-14 (`--count 2 --device cpu`, no renting;
 `approx_compute_cost_usd=0.0` — nothing rented). CPU wall-time
-(`secPerWindow` 119.865 s) is not comparable to the GPU figure below;
-scoring on rented hardware uses the GPU path by default.
+(`secPerWindow` 119.865 s) is not comparable to the GPU figure above.
+Note the revision differs from the live run (`79feeb17…` @ step 4979
+here vs `2366415f…` @ 5088 live): the pinned revision tracks publishes,
+which is the point of pinning.
 
 ```json
 {
@@ -62,9 +107,38 @@ Limit: presence in Pending does not prove non-merge and byte identity cannot be 
 
 Dry-run, 2026-12-14: `chosen offer id=63745291 GB10 arch=nvidia
 dph_total=$0.0170 down=$0.0026/GB loc=Cyprus, CY`, then `dry-run: no
-instance created`. Live attempt same day reached offer selection and
-exited with `VAST_API_KEY/VASTAI_API_KEY not set` **before**
-`create_instance` — no instance was rented and nothing was stranded.
+instance created`. (An earlier same-day live attempt without a key exited
+before `create_instance`; the keyed live receipt is above.)
+
+## Maintainer (#67) claims — tested
+
+- **Load (~1,130 deltas/24 h, ~100/h):** `/api/loss_history` and
+  `/fl/loss_history` both return HTTP 403 unauthenticated this session, so
+  the count is not independently reproducible from here; the route exists.
+  Public `/fl/round_status` corroborates the setting: `round_duration_hours`
+  3.0, ~50 clients in round, `objectiveGate.fallback` `legacy` with "held-out
+  loss is not measured". Arithmetic at his figure: 100/h × 8 windows ×
+  4.45 s ≈ 100 % of one A4000 (3.35 s/window live → ~75 % before
+  boot/download per session). Per-delta remains parked.
+- **Timing (online apply, median ~7 s, ~50 updates/h):** code path in
+  design §4 (`server.py:4500`, `:4569-4590`, `:7575`); live
+  `onlineQueueDepth` 0 at probe. No server-side timing log was re-derived.
+- **Gate sensitivity (~3.9e-3 margin at 8 windows vs ~1e-4/update):**
+  verified against `judge_paired`/`paired_margin` (`solo_check.py:87-124`,
+  constants `:36-37`, `MIN_PAIRED_WINDOWS` `:227`). Not re-run as a gate —
+  the paired path is deleted/parked on this branch, per scope.
+- **Merged loss (~5 min / 64 windows, once per round):** measured live —
+  214.3 s scoring call at 3.349 s/window (3070 Ti), 635 s total session.
+- **v1 → v1.6 fix:** both receipts show repo `Vxtzq/Crowd-v1.6` resolved
+  from `client.py` `HF_MODEL_REPO_ID` (no hardcoded repo in scorer/driver,
+  grep-clean), pinned by differing HF shas across runs. `perf_test.py`
+  (the other v1-hardcoding harness) is deleted.
+- **Contamination chronology:** ng-eval-v1 was built from Pending on
+  15 Nov, after the last training chunk (8 Nov) — clean until/unless
+  pending files merge (maintainer, #67). Our check: all 42 sources still
+  present and size-unchanged at Pending `main` today, consistent with
+  not-yet-merged; the stated limit (no per-file sha256, presence ≠
+  non-merge proof) stands. Durable fix remains ng-eval-v2 reserved chunks.
 
 ## What changed and why
 

@@ -62,8 +62,22 @@ def destroy_instance(instance_id: int, key: str) -> None:
 
 
 def register_ssh_key(pubkey_path: Path, api_key: str) -> None:
-    """Register a public key on the Vast account (applies to new instances)."""
+    """Register a public key on the Vast account (applies to new instances).
+
+    Idempotent: the API 400s with `duplicate` when the key is already on
+    the account, so list first and skip if the key material is present.
+    """
     pub = pubkey_path.read_text(encoding="utf-8").strip()
+
+    def _norm(k: str) -> str:
+        parts = k.split()
+        return " ".join(parts[:2]) if len(parts) >= 2 else k.strip()
+
+    existing = _call("GET", "/ssh/", api_key)
+    entries = existing if isinstance(existing, list) else []
+    if any(_norm(e.get("public_key", "")) == _norm(pub) for e in entries if isinstance(e, dict)):
+        print(f"ssh pubkey already registered ({pubkey_path.name})")
+        return
     _call("POST", "/ssh/", api_key, {"ssh_key": pub})
     print(f"registered ssh pubkey from {pubkey_path.name}")
 
