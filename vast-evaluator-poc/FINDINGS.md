@@ -140,6 +140,41 @@ before `create_instance`; the keyed live receipt is above.)
   not-yet-merged; the stated limit (no per-file sha256, presence ≠
   non-merge proof) stands. Durable fix remains ng-eval-v2 reserved chunks.
 
+## Serverless prototype (2026-12-14)
+
+`serverless_deploy.py` (Vast Deployments, beta): same `round_eval.py`
+scorer behind a `@context` warm-up + `@remote score()`, `ttl=900`,
+`cold_workers=1/max_workers=1`. Driver path untouched. Findings:
+
+- **Uncapped run completed** on an RTX 5090 the engine chose for us
+  (dlperf ~396): rev `4e6d0c09…` @ 5144, loss 4.636505 (CI
+  4.575052–4.696069), 1.319 s/window CPU-NLL, client call 1049 s
+  (provisioning-dominated). Oversized for a 3.8 GiB workload.
+- **Hardware caps work**: `require()` now caps `gpu_ram<=16000`,
+  `dlperf<=150`, `dph_total<=0.09` (market check 2026-12-14: $0.09 ≈
+  median for the viable 8–16 GB tier; cheapest bid $0.034). Capped
+  workers next recruited at dlperf 12–28. The capped GPU-NLL run was
+  stopped at user request before its receipt — no capped receipt claimed.
+- **SDK venv starts bare**: workers died on `No module named 'numpy'`,
+  then `'torch'`. `use_system_python()` did not switch the lifecycle
+  interpreter; `pip_install(torch>=2.6.0, numpy, safetensors, requests,
+  huggingface_hub)` fixed it at the cost of minutes of billed `Loading`
+  per cold worker. The NVIDIA NGC template
+  (`nvcr.io/nvidia/pytorch:26.08-py3`, hash
+  `50a855d63c87691d7894a83444f4878f`) is the candidate fix — its layout
+  was not verified before cleanup (`/opt/conda` absent in one probe).
+- **Rolling updates churn**: changing search filters via redeploy put
+  the engine into create→destroy loops (~1 s per worker). Fresh
+  endpoint + delete worked reliably; rolling did not.
+- **GPU-NLL (`round_eval.py --gpu-nll`, opt-in)**: NLL on-device in
+  float32 instead of the float64 CPU cast. Local equivalence vs the
+  reproduce_eval reference on the same window/revision: loss diff
+  **0.0 at 6 dp** (4.485710 both). Live timing comparison pending a
+  capped receipt. Default path unchanged.
+- **Cleanup (user-requested)**: endpoint deleted, orphan/stranded
+  instances destroyed; verified 0 endpoints / 0 instances. Estimated
+  prototype spend well under $1 of the $9 credit balance.
+
 ## What changed and why
 
 | #67 point | Change that answers it |
