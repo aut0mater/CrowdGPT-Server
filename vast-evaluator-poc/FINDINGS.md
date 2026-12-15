@@ -54,6 +54,22 @@ Scoring used the GPU (no `--device` passed in-instance → CUDA auto-detect;
 the maintainer's "~5 minutes for 64 windows, once per round" claim,
 measured: 214.3 s scoring call, 635 s rented session end-to-end.
 
+Second live receipt, same day (instance 65930619, RTX 3070 Ti,
+`--count 64`, boot-to-running 31 s): rev `01bf5875…` @ 5205, loss
+**4.626743** (CI 4.565453–4.685458), 3.342 s/window, download 357.9 s,
+score 213.9 s, elapsed 624.2 s, destroyed cleanly. Consistent with the
+first receipt (4.630999 @ 5088, 3.349 s/window) — loss and per-window
+time both reproduce.
+
+**Cost honesty note:** the search-quoted `dph_total` ($0.0550/hr) is the
+bid price; this instance's record billed `dph_base` $0.1333/hr +
+storage $0.0026/hr = **$0.1359/hr**, so the session's true compute cost
+was ≈ $0.024, not the driver's $0.0095 estimate (which uses the quoted
+rate). FINDINGS cost figures should use the billed rate; ~8 sessions/day
+at ~600 s ≈ 1.33 GPU-h/day ≈ **$5.4/mo compute** at $0.1359/hr, plus
+bandwidth at the host's `inet_down_cost` (~$0.000065/GB here → ~$0.04/mo;
+worse hosts up to $0.01/GB → ~$18/mo).
+
 Local scorer receipt, 2026-12-14 (`--count 2 --device cpu`, no renting;
 `approx_compute_cost_usd=0.0` — nothing rented). CPU wall-time
 (`secPerWindow` 119.865 s) is not comparable to the GPU figure above.
@@ -140,7 +156,19 @@ before `create_instance`; the keyed live receipt is above.)
   not-yet-merged; the stated limit (no per-file sha256, presence ≠
   non-merge proof) stands. Durable fix remains ng-eval-v2 reserved chunks.
 
-## Serverless prototype (2026-12-14)
+## Serverless prototype (2026-12-14) — ABANDONED
+
+Decision (2026-12-14, user): do not use serverless. The NGC-template
+deploy loaded fine (context receipt in-worker: download 175 s) but the
+host could not reach `run.vast.ai:443` at all (`Connection reset by
+peer` on every `/worker_status/` post; SSH-verified: HF and B2 egress
+fine, `run.vast.ai` empty response), so the engine never marked the
+worker ready and the client waited indefinitely. Combined with the
+rolling-update churn and bare-SDK-venv issues below, the beta surface
+is too flaky for this use; the instance driver above is the keeper
+path (two clean live receipts). Endpoint deleted; verified 0
+endpoints / 0 instances after cleanup. `serverless_deploy.py` is kept
+in-tree as a record of the attempt.
 
 `serverless_deploy.py` (Vast Deployments, beta): same `round_eval.py`
 scorer behind a `@context` warm-up + `@remote score()`, `ttl=900`,

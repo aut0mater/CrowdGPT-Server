@@ -76,12 +76,13 @@ async def score(count: int = 64, seed: int = 0, revision: str | None = None) -> 
     return json.loads(Path(OUT_PATH).read_text(encoding="utf-8"))
 
 
-image = app.image("vastai/pytorch:@vastai-automatic-tag", 30)
-# The SDK-managed venv starts bare: workers died first on 'numpy', then
-# 'torch'. use_system_python() did not switch the lifecycle interpreter,
-# so install the full eval deps into the venv instead. (torch is the slow
-# one; it lands once per worker creation and persists on the worker disk.)
-image.pip_install("torch>=2.6.0", "numpy", "safetensors", "requests", "huggingface_hub")
+# NVIDIA NGC PyTorch template (hash 50a855d63c87691d7894a83444f4878f):
+# torch+CUDA preinstalled in the image's system python, so cold start
+# skips the multi-GB SDK-venv torch install that dominated Loading on
+# the vastai auto image. Only the small pure deps go through pip.
+image = app.image("nvcr.io/nvidia/pytorch:26.08-py3", 40)
+image.use_system_python()
+image.pip_install("numpy", "safetensors", "requests", "huggingface_hub")
 image.run_script(
     f"mkdir -p {WEIGHTS_DIR} && "
     f"(test -d {CLIENT_REPO} || git clone --depth 1 https://github.com/Vxtzq/CrowdGPT {CLIENT_REPO})"
@@ -97,7 +98,9 @@ image.require(
     dph_total <= 0.09,
     reliability > 0.99,
     inet_down_cost < 0.01,
-    inet_down >= 500,          # MB/s floor: 2.3 GB at 9.5 MB/s cost us 243 s
+    inet_down >= 1000,         # advertised Mb/s floor: HF throttles per-connection,
+                               # so sustained rate << advertised; 1000 biases toward
+                               # better-connected hosts without starving the pool
 )
 app.configure_autoscaling(cold_workers=1, max_workers=1)
 
