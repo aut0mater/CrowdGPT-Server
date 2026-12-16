@@ -161,6 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     except Exception:
         sidecar = {}
     cached = sidecar.get(revision, {}) if isinstance(sidecar, dict) else {}
+    if not isinstance(cached, dict): cached = {}  # malformed sidecar: treat as cache miss
 
     def _sha256_file(path: Path) -> str:
         h = hashlib.sha256()
@@ -181,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     # Both weight files download concurrently: wall time is max(), not sum().
     digests: dict[str, str] = {}
     reused_all = True
+    print(f"stage: weights for {repo}@{revision[:12]} -> {weights_dir} (cache-check/download)", flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         futures = {pool.submit(_fetch, fn): fn
                    for fn in ("model_bf16.safetensors", "engram_bf16.safetensors")}
@@ -196,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
                   f"{exc.reason if hasattr(exc, 'reason') else exc}", file=sys.stderr)
             return 2
     download_s = time.perf_counter() - download_t0
+    print(f"stage: weights ready in {download_s:.1f}s (reused_all={reused_all})", flush=True)
     if reused_all:
         print(f"note: weights reused from hash-verified cache at {revision}", file=sys.stderr)
 
@@ -225,11 +228,15 @@ def main(argv: list[str] | None = None) -> int:
     self_check = None
     try:
         if args.self_check:
+            print("stage: harness self-check (uniform, 4 windows)...", flush=True)
             sc = reproduce_eval.run(manifest_path, model="uniform", count=4, seed=0,
                                     data_root=client_repo, device=None, weights=None, engram=None)
             self_check = {"loss": sc["loss"], "expectedLoss": sc.get("expectedLoss"),
                           "matchesExpected": bool(sc.get("matchesExpected"))}
+            print(f"stage: self-check loss={sc['loss']} matchesExpected={self_check['matchesExpected']}", flush=True)
 
+        print(f"stage: scoring count={args.count} seed={args.seed} gpu_nll={args.gpu_nll} "
+              f"device={args.device or 'auto'}...", flush=True)
         score_t0 = time.perf_counter()
         if args.gpu_nll:
             report = _score_gpu_nll(client_repo, manifest_path, weights_dir,
@@ -241,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
                 weights=str(weights_dir / "model_bf16.safetensors"),
                 engram=str(weights_dir / "engram_bf16.safetensors"))
         score_s = time.perf_counter() - score_t0
+        print(f"stage: scoring done in {score_s:.1f}s loss={report['loss']} "
+              f"windows={report['windows']}", flush=True)
     except EvalError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

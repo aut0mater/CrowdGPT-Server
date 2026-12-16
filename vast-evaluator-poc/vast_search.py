@@ -20,14 +20,29 @@ BUNDLES_URL = "https://console.vast.ai/api/v0/bundles/"
 
 def search_offers(*, rental_type: str = "bid", limit: int = 10,
                   min_ram_mb: int = 8000, min_reliability: float = 0.99,
-                  max_inet_down_cost: float = 0.01) -> list[dict]:
-    """Return rentable offers sorted by deep-learning perf per total $/hr."""
+                  max_inet_down_cost: float = 0.01,
+                  min_cpu_ghz: float = 3.0, min_cpu_cores_eff: float = 8,
+                  min_inet_down_mbps: int = 1000) -> list[dict]:
+    """Return rentable offers sorted by deep-learning perf per total $/hr.
+
+    The CPU floors (`cpu_ghz`, `cpu_cores_effective`) bias away from
+    2016-era low-end hosts (e.g. E5-2680 v4) that made the CPU-bound
+    scorer crawl despite fast GPUs (run4, 2026-12-14); the `inet_down`
+    floor bounds weight-download time. Note ``cpu_ghz`` is the turbo
+    rating, so the GHz floor alone does not exclude E5s (which turbo to
+    ~3.3 GHz); on its primary path the driver additionally filters them
+    client-side by ``cpu_name``, falling back to all eligible offers
+    when none clears its dlperf floor.
+    """
     query = {
         "verified": {"eq": True},
         "rentable": {"eq": True},
         "num_gpus": {"eq": 1},
         "gpu_ram": {"gte": min_ram_mb},
+        "cpu_ghz": {"gte": min_cpu_ghz},
+        "cpu_cores_effective": {"gte": min_cpu_cores_eff},
         "reliability": {"gt": min_reliability},
+        "inet_down": {"gte": min_inet_down_mbps},
         "inet_down_cost": {"lt": max_inet_down_cost},
         "direct_port_count": {"gte": 1},
         "order": [["dlperf_per_dphtotal", "desc"]],

@@ -77,7 +77,7 @@ round end
 Files: `vast-evaluator-poc/vast_driver.py` (lifecycle),
 `vast-evaluator-poc/round_eval.py` (in-instance / local scorer),
 `vast-evaluator-poc/check_eval_contamination.py` (§10),
-`vast_search.py` (offer selection, §11; unchanged).
+`vast_search.py` (offer selection, §11).
 
 ## 7. Contract
 
@@ -145,9 +145,12 @@ Durable fix: `ng-eval-v2` reserving whole chunk indices through
 
 ## 11. Offer selection
 
-Unchanged `vast_search.py` policy: no `gpu_name` filter; `gpu_ram ≥ 8000`,
-`reliability > 0.99`, `inet_down_cost < 0.01`, `direct_port_count ≥ 1`;
-among offers with `dlperf ≥ 10`, cheapest `dph_total`. Market notes from
+`vast_search.py` policy: no `gpu_name` filter; `gpu_ram ≥ 8000`,
+`reliability > 0.99`, `inet_down_cost < 0.01`, `direct_port_count ≥ 1`,
+`cpu_ghz ≥ 3.0`, `cpu_cores_effective ≥ 8`, `inet_down ≥ 1000` Mb/s;
+among offers not skipped via `CROWDGPT_SKIP_OFFERS`, with `dlperf ≥ 10`
+and a non-E5 `cpu_name` (client-side in `vast_driver.py`), cheapest
+`dph_total`. Market notes from
 the 2026-12-13 probes still hold: sorting by `dlperf_per_dphtotal` selects
 oversized cards (5090-class) that evaluator sessions would mostly idle on;
 `inet_down_cost` varies ~20× between hosts, so the bandwidth ceiling is a
