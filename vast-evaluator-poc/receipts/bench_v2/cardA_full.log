@@ -1,0 +1,48 @@
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, CUDA 12.4
+1. training step, default vs deterministic mode (each run builds and compiles the model)
+  run 1/4 (default) ...
+    3187.0 tok/s, weights fe23695bdf4c
+  run 2/4 (deterministic) ...
+    3055.0 tok/s, weights 141fc6d8a35e
+  run 3/4 (default) ...
+    3030.1 tok/s, weights 7de7048b6db1
+  run 4/4 (deterministic) ...
+    3069.2 tok/s, weights 0c0246886d1f
+2. matmuls of one micro-step: cuBLAS bf16, cuBLAS fp32, fixed-order fp32
+    {"M": 4096, "N": 1536, "K": 1536, "perMicroStep": 144, "bf16Ms": 0.338, "fp32Ms": 1.008, "fixedMs": 0.998}
+    {"M": 1536, "N": 1536, "K": 4096, "perMicroStep": 48, "bf16Ms": 0.338, "fp32Ms": 0.895, "fixedMs": 1.223}
+    {"M": 4096, "N": 384, "K": 1536, "perMicroStep": 96, "bf16Ms": 0.114, "fp32Ms": 0.286, "fixedMs": 0.351}
+    {"M": 4096, "N": 1536, "K": 384, "perMicroStep": 48, "bf16Ms": 0.106, "fp32Ms": 0.28, "fixedMs": 0.269}
+    {"M": 384, "N": 1536, "K": 4096, "perMicroStep": 48, "bf16Ms": 0.109, "fp32Ms": 0.293, "fixedMs": 0.323}
+    {"M": 4096, "N": 2560, "K": 1536, "perMicroStep": 120, "bf16Ms": 0.569, "fp32Ms": 1.564, "fixedMs": 1.568}
+    {"M": 4096, "N": 1536, "K": 2560, "perMicroStep": 96, "bf16Ms": 0.602, "fp32Ms": 1.75, "fixedMs": 1.704}
+    {"M": 2560, "N": 1536, "K": 4096, "perMicroStep": 48, "bf16Ms": 0.603, "fp32Ms": 1.571, "fixedMs": 1.818}
+    {"M": 1536, "N": 2560, "K": 4096, "perMicroStep": 24, "bf16Ms": 0.622, "fp32Ms": 1.619, "fixedMs": 1.793}
+    {"M": 256, "N": 151669, "K": 1536, "perMicroStep": 32, "bf16Ms": 2.708, "fp32Ms": 5.914, "fixedMs": 6.158}
+    {"M": 256, "N": 1536, "K": 151669, "perMicroStep": 16, "bf16Ms": 3.415, "fp32Ms": 5.922, "fixedMs": 6.368}
+    {"M": 151669, "N": 1536, "K": 256, "perMicroStep": 16, "bf16Ms": 2.339, "fp32Ms": 7.116, "fixedMs": 6.958}
+3. attention, one layer: SDPA bf16, SDPA fp32, fixed-order fp32
+    SDPA bf16: {"backendsThatRun": {"FLASH_ATTENTION": "ok", "EFFICIENT_ATTENTION": "RuntimeError: No available kernel. Aborting execution.", "CUDNN_ATTENTION": "ok", "MATH": "ok"}, "fwdMs": 0.51, "fwdBwdMs": 2.14}
+    SDPA fp32: {"backendsThatRun": {"FLASH_ATTENTION": "RuntimeError: No available kernel. Aborting execution.", "EFFICIENT_ATTENTION": "RuntimeError: No available kernel. Aborting execution.", "CUDNN_ATTENTION": "RuntimeError: No available kernel. Aborting execution.", "MATH": "ok"}, "fwdMs": 14.26, "fwdBwdMs": 28.71}
+    fixed fp32: {"fwdMs": 8.43, "fwdBwdMs": 28.26}
+
+==== summary ====
+step: torch.bfloat16 autocast, attention sdpa, compile on (inductor) (11 blocks), optimizers _MultiOpt, _EngramAdam
+  batch 2 x 2048, budget 9.92 GB, 11/24 layers on the GPU, checkpointing on
+  tok/s default [3187.0, 3030.1], deterministic [3055.0, 3069.2]
+  default vs default: different, 268/272 tensors, first loss difference at step 1, diff/update max 6.52e-01 rms 1.56e-02
+  det vs det: different, 268/272 tensors, first loss difference at step 1, diff/update max 6.28e-01 rms 1.54e-02
+  default vs det: different, 268/272 tensors, first loss difference at step 1, diff/update max 6.57e-01 rms 1.56e-02
+  ops without a deterministic version: UserWarning: Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_
+matmuls per micro-step: bf16 0.435 s, fp32 1.111 s, fixed fp32 1.157 s
+attention per micro-step: SDPA bf16 0.064 s, SDPA fp32 1.031 s, fixed fp32 0.881 s
+fixed-order matmuls + attention instead of the bf16 kernels: +1.54 s on a 1.32 s step (+117%), not counting norms, RoPE, loss, embedding/Engram and the optimizer
+  wq forward: 8742e24068cbda8c  same bits as the 1080 Ti, max err vs fp64 9.8e-06 of RMS
+  w3 forward: cd47430af20f11ea  same bits as the 1080 Ti, max err vs fp64 1.3e-05 of RMS
+  head input grad: 0096d5d12f1a1786  same bits as the 1080 Ti, max err vs fp64 6.0e-06 of RMS
+  attn O: 295f0acfff8e304c  same bits as the 1080 Ti, max err vs fp64 3.7e-06 of RMS
+  attn dQ: b0c859275c63dc78  same bits as the 1080 Ti, max err vs fp64 1.2e-05 of RMS
+  attn dK: 93272d3815ae4463  same bits as the 1080 Ti, max err vs fp64 5.5e-05 of RMS
+  attn dV: 74e7e1025237669b  same bits as the 1080 Ti, max err vs fp64 1.0e-04 of RMS
+
+full results in /root/full_result.json

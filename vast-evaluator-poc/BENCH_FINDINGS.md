@@ -108,3 +108,53 @@ command with `--out /root/result.json`. Variants:
 - chunkbwd: `CROWDGPT_ATTN=sdpa_chunkbwd` in the environment
 - 100 steps: `--steps 100`
 - torch 2.9.1: `pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu128` first
+
+## Update 2026-12-19: updated gist, per-tensor trace and cross-host compare
+
+jpmlima updated the gist: the step part now saves per-tensor hashes at the
+start and after each warmup step, and `--compare a.json b.json` reports the
+first step at which two hosts disagree and whether the tensors sit in RAM
+or on the GPU. We re-ran it on two RTX 4070 hosts. The i5-14400F Indiana
+host from the first pair had no rentable 4070 offer that day, so card A is
+a Ryzen 9 3950X host in California ($0.3222/h, 886 Mbps) and card B is the
+same EPYC 7452 Washington host class as before ($0.1407/h). Card A ran the
+MATH-forced step part and then the full parts with CuPy 14.3.0. Card B ran
+the MATH-forced step part only. Both instances stopped after the runs.
+Total cost about $0.10. Receipts: `receipts/bench_v2/` (JSONs, logs, and
+the compare output).
+
+Compare output (MATH SDPA, compiled, 11/24 layers on GPU on both hosts,
+budget 9.92 GB on A and 9.99 GB on B):
+
+- Deterministic mode: bit-identical on both machines. Final hash
+  `90ebbba57db0` on both. This matches the earlier EPYC card B result.
+- Default mode: the loss never differs. All 272 tensors match at the start
+  and after warmup steps 1, 2 and 3. At the end, 1 of 272 tensors differs:
+  `engram.table.weight`, which sits in RAM on both hosts. Within each host,
+  default runs repeated identically and deterministic runs repeated
+  identically.
+- Tok/s: A (Ryzen 9) default 1,937/1,956, det 1,924/1,902. B (EPYC slice)
+  default 700/690, det 621/648.
+
+Full parts on card A (stock client settings, torch 2.6.0+cu124):
+
+- Step part confirms the earlier stock-CUDA result: default vs default and
+  det vs det each differ in 268/272 tensors at about 1.5% rms of the
+  update. The Flash backward stays nondeterministic.
+- Gemm part: all three fixed-order hashes match the GTX 1080 Ti reference
+  (`wq forward`, `w3 forward`, `head input grad`).
+- Attn part: all four fixed-order hashes match the reference (`attn O`,
+  `dQ`, `dK`, `dV`). So the fixed-order kernels are bitwise portable
+  across cards at these shapes, from Pascal to Ada.
+
+Open points:
+
+- The first pair (i5-14400F vs EPYC, MATH+det) diverged cross-host, while
+  this pair (Ryzen 9 vs EPYC, MATH+det) is bit-identical cross-host. The
+  i5 host remains the unexplained outlier. [INFERENCE] Thread count or
+  CPU kernel selection on that host is the likeliest remaining suspect;
+  this run had 16 threads on A and 32 on B and still matched in det mode.
+- The default-mode split lands in `engram.table.weight` (CPU-resident)
+  somewhere in the measured steps, after the warmup trace ends.
+  [INFERENCE] The CPU Engram optimizer path reduces in thread-dependent
+  order in default mode, and deterministic mode fixes that order.

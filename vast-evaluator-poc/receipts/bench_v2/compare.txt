@@ -1,0 +1,11 @@
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, AMD Ryzen 9 3950X 16-Core Processor (16 threads, AVX2), attention sdpa, 11/24 layers on the GPU
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, AMD EPYC 7452 32-Core Processor (32 threads, AVX2), attention sdpa, 11/24 layers on the GPU
+default mode
+  the loss never differs
+  at the start: all 272 tensors match
+  after step 1: all 272 tensors match
+  after step 2: all 272 tensors match
+  after step 3: all 272 tensors match
+  at the end: 1/272 differ, 1 in RAM (engram.table.weight)
+deterministic mode
+  bit-identical on both machines
