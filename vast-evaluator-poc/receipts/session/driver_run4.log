@@ -1,0 +1,5 @@
+chosen offer id=65457684 RTX 3060 arch=nvidia dph_total=$0.0422 down=$0.00390625/GB loc=South Korea, KR
+ssh pubkey already registered (ssh_poc_key.pub)
+B2 prefetch enabled for revision 01bf587536e5b2566e82217bc134ae5092c58c10 (presigned, 1800s)
+created instance 65935399
+running after 31s: ssh ssh7.vast.ai:37280 status=running

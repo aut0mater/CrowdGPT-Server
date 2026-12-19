@@ -1,0 +1,63 @@
+{
+ "gpu": "AMD Radeon RX 7900 XT",
+ "capability": "11.0",
+ "torch": "2.13.0+rocm10.1.0",
+ "cuda": null,
+ "python": "3.11.18",
+ "os": "Windows-10-10.0.26300-SP0",
+ "batch": 2,
+ "step": {
+  "setup": {
+   "autocast": "torch.bfloat16",
+   "attention": "sdpa",
+   "compile": "on (aot_eager)",
+   "compiledBlocks": 24,
+   "optimizers": [
+    "_MultiOpt",
+    "_EngramAdam"
+   ],
+   "placement": {
+    "budgetGb": 18.34,
+    "gpuLayers": 24,
+    "headOnGpu": true,
+    "engramOnGpu": false,
+    "checkpointing": true
+   },
+   "batch": 2,
+   "seq": 2048,
+   "steps": 10,
+   "warmup": 3
+  },
+  "tokPerSec": {
+   "default": [
+    4836.4,
+    4825.5
+   ],
+   "deterministic": [
+    4512.9,
+    4511.6
+   ]
+  },
+  "stepSeconds": {
+   "default": 0.8478638149998006,
+   "deterministic": 0.9077476449998358
+  },
+  "peakReservedGb": {
+   "default": 14.77,
+   "deterministic": 14.77
+  },
+  "sameStartingWeights": true,
+  "defaultVsDefault": {
+   "identical": true
+  },
+  "deterministicVsDeterministic": {
+   "identical": true
+  },
+  "defaultVsDeterministic": {
+   "identical": true
+  },
+  "determinismWarnings": [
+   "UserWarning: Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at B:/src/pytorch/aten/src/ATen/native/transformers/hip/attention_backward.hip:128.)"
+  ]
+ }
+}

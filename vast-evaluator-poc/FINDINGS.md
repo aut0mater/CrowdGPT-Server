@@ -298,6 +298,34 @@ was cancelled manually after the `safetensors` crash (below); the instance
 was destroyed explicitly via the API — cancelling the driver bypasses its
 destroy-in-`finally` discipline.
 
+## Later driver runs and bench tests (2026-12-14 to 2026-12-19)
+
+- Run 4 (B2 prefetch, RTX 3060 on Xeon E5-2680 v4): weights landed in
+  ~80 s from the B2 mirror and the scorer reused the hash-verified cache,
+  but the host CPU made scoring crawl (~1.3 cores). Run killed, instance
+  destroyed, no receipt. Lesson: `cpu_ghz` is a turbo rating and cannot
+  exclude the 2016 E5 line; the driver now excludes E5 CPUs by
+  `cpu_name` and floors `cpu_ghz`/`cpu_cores_effective`/`inet_down`.
+- Run 5 (Ryzen 5 5500, RTX 5060 Ti, 183 Mbps link): killed during image
+  pull after ~240 s. The search now floors `inet_down` at 1000 Mbps.
+- Run 6 (Ryzen 7 8700F, RTX 5060 Ti): B2 refused the presigned GETs
+  (Class B transaction/download cap exceeded on the bucket). The
+  prefetch curl lacked `--fail`, so the XML error bodies were written to
+  the cache files with exit 0. Fixed with `curl -sfSL --retry 3`,
+  download to `.tmp`, then rename. Run killed, instance destroyed.
+- B2 mirror size: 2.02 GB per revision (model 1.32 GB + engram 0.70 GB).
+  Keep the latest two revisions (~4-5 GB). The binding constraint is
+  transaction/download caps, not storage. R2 (zero egress) was discussed
+  as the replacement; not implemented.
+- Repro bench matrix (jpmlima's `repro_bench.py`, step part): see
+  `BENCH_FINDINGS.md` in this directory and `receipts/bench/`. Headline:
+  ROCm repeats bit-for-bit on one card; stock CUDA does not repeat
+  because the Flash Attention backward is nondeterministic;
+  `sdpa_chunkbwd` restores within-host reproducibility on CUDA at ~8%
+  cost; cross-host hashes differ in every configuration tested.
+  Posted to Vxtzq/CrowdGPT#250 and linked from the #67 reply.
+- Session driver logs for runs 4-6 are in `receipts/session/`.
+
 ## Harness-bug notes (still relevant)
 
 - The stock PyTorch image lacks the `safetensors` package → onstart still

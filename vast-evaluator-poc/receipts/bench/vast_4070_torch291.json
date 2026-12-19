@@ -1,0 +1,78 @@
+{
+ "gpu": "NVIDIA GeForce RTX 4070",
+ "capability": "8.9",
+ "torch": "2.9.1+cu128",
+ "cuda": "12.8",
+ "python": "3.11.11",
+ "os": "Linux-6.8.0-151-generic-x86_64-with-glibc2.35",
+ "batch": 2,
+ "step": {
+  "setup": {
+   "autocast": "torch.bfloat16",
+   "attention": "sdpa",
+   "compile": "on (inductor)",
+   "compiledBlocks": 11,
+   "optimizers": [
+    "_MultiOpt",
+    "_EngramAdam"
+   ],
+   "placement": {
+    "budgetGb": 9.94,
+    "gpuLayers": 11,
+    "headOnGpu": true,
+    "engramOnGpu": false,
+    "checkpointing": true
+   },
+   "batch": 2,
+   "seq": 2048,
+   "steps": 10,
+   "warmup": 3
+  },
+  "tokPerSec": {
+   "default": [
+    2557.3,
+    2628.8
+   ],
+   "deterministic": [
+    2542.7,
+    2568.2
+   ]
+  },
+  "stepSeconds": {
+   "default": 1.5798967990442179,
+   "deterministic": 1.602907132753171
+  },
+  "peakReservedGb": {
+   "default": 8.6,
+   "deterministic": 8.64
+  },
+  "sameStartingWeights": true,
+  "defaultVsDefault": {
+   "identical": false,
+   "differingTensors": 268,
+   "tensors": 272,
+   "firstStepWithDifferentLoss": 1,
+   "maxDiffOverMaxUpdate": 0.523352609083221,
+   "rmsDiffOverRmsUpdate": 0.015563471764947743
+  },
+  "deterministicVsDeterministic": {
+   "identical": false,
+   "differingTensors": 268,
+   "tensors": 272,
+   "firstStepWithDifferentLoss": 1,
+   "maxDiffOverMaxUpdate": 0.5815497502945663,
+   "rmsDiffOverRmsUpdate": 0.015342541264884914
+  },
+  "defaultVsDeterministic": {
+   "identical": false,
+   "differingTensors": 268,
+   "tensors": 272,
+   "firstStepWithDifferentLoss": 1,
+   "maxDiffOverMaxUpdate": 0.2994659169695169,
+   "rmsDiffOverRmsUpdate": 0.0150282958363786
+  },
+  "determinismWarnings": [
+   "UserWarning: Flash Attention defaults to a non-deterministic algorithm. To explicitly enable determinism call torch.use_deterministic_algorithms(True, warn_only=False). (Triggered internally at /pytorch/aten/src/ATen/native/transformers/cuda/attention_backward.cu:114.)"
+  ]
+ }
+}

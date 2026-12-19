@@ -1,0 +1,20 @@
+NVIDIA GeForce RTX 3090, torch 2.6.0+cu124, CUDA 12.4
+1. training step, default vs deterministic mode (each run builds and compiles the model)
+  run 1/4 (default) ...
+    5374.2 tok/s, weights 89bc0ed23e19
+  run 2/4 (deterministic) ...
+    5577.5 tok/s, weights 6d9b0b35a9b6
+  run 3/4 (default) ...
+    5570.8 tok/s, weights 717024c3bc3b
+  run 4/4 (deterministic) ...
+    5518.1 tok/s, weights 6d9b0b35a9b6
+
+==== summary ====
+step: torch.bfloat16 autocast, attention sdpa_chunkbwd, compile on (inductor) (24 blocks), optimizers _MultiOpt, _EngramAdam
+  batch 2 x 2048, budget 21.8 GB, 24/24 layers on the GPU, checkpointing on
+  tok/s default [5374.2, 5570.8], deterministic [5577.5, 5518.1]
+  default vs default: different, 1/272 tensors, first loss difference at step None, diff/update max 0.00e+00 rms 0.00e+00
+  det vs det: bit-identical weights
+  default vs det: different, 268/272 tensors, first loss difference at step 1, diff/update max 3.61e-01 rms 1.51e-02
+
+full results in /root/repro_bench_result.json
