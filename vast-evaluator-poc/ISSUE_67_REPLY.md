@@ -66,6 +66,18 @@ evaluator; the sidecar result reaches only `nutrition.json`. Note
 evaluates the published bf16 revision — those need reconciling when
 wiring. Nothing in this PoC touches server code.
 
+Update on the reproducibility direction from the Dec 17 comments: I ran
+jpmlima's `repro_bench.py` step part on ROCm and CUDA cards. The full
+results are in https://github.com/Vxtzq/CrowdGPT/issues/250#issuecomment-7873135661.
+Short version: stock ROCm is bit-identical run-to-run on one card. Stock
+CUDA is not, because the Flash Attention backward kernel is
+nondeterministic. The client's `sdpa_chunkbwd` kernel fixes within-host
+reproducibility on CUDA at about 8% cost. Cross-host hashes still differ
+in every configuration tested, including two RTX 3090s with all 24 blocks
+resident on the GPU (the Engram table and RoPE freqs still run host-side
+there). Bitwise pool comparison is therefore not yet a substitute for
+scoring the merged checkpoint, which is what this branch does.
+
 Branch: https://github.com/aut0mater/CrowdGPT-Server/tree/poc/vast-evaluator
 Start with `docs/VAST_EVALUATOR_DESIGN.md`, then
 `vast-evaluator-poc/FINDINGS.md` (receipts, incl. the superseded per-delta
