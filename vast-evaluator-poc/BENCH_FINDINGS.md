@@ -158,3 +158,37 @@ Open points:
   somewhere in the measured steps, after the warmup trace ends.
   [INFERENCE] The CPU Engram optimizer path reduces in thread-dependent
   order in default mode, and deterministic mode fixes that order.
+
+## Update 2026-12-19 (later): per-step trace pinpoints the split at step 7
+
+We modified the gist locally to hash `engram.table.weight` and
+`wte.weight` after every step (3 warmup + 10 measured), and re-ran the
+pair step-only. Modified script: `receipts/bench_v3/repro_bench_v3.py`
+(also https://gist.github.com/aut0mater/0cab96848a2a215708a78c42d5dc6018).
+Card A was a Ryzen 9 3900X in Missouri ($0.1489/h, budget 9.94 GB) and
+card B another EPYC 7452 Washington unit ($0.1407/h, budget 9.99 GB, a
+slower slice at about 431 tok/s). Both 11/24 layers on GPU. Total cost
+about $0.07. Receipts: `receipts/bench_v3/`.
+
+Results:
+
+- First split: step 7 (the 4th measured step) in `engram.table.weight`
+  for default mode. Steps 1 to 6 match in every comparison below.
+  `wte.weight` never splits in any comparison.
+- Cross-host default (A run 1 vs B run 1): engram splits at step 7.
+- Within card B, default run 1 vs default run 3 also split at step 7:
+  this B unit does not repeat its own default-mode result. Final hashes
+  were `8ad1b34cf5ca` and `f37e5b5e3d25`. The previous B unit in the v2
+  run did repeat. Default-mode Engram reproducibility depends on the
+  host slice.
+- Within card A, both default runs and both det runs end at
+  `90ebbba57db0`, and the engram trace matches det at every step.
+- Cross-host det: engram and wte traces identical at all 13 steps, final
+  hash `90ebbba57db0` on both hosts. Det mode remains bit-identical
+  cross-host, now on a third host pairing (3900X vs EPYC).
+
+[INFERENCE] Step 7 is the first step whose data produces an Engram
+update where the CPU reduction order changes the float result. Earlier
+steps apparently do not trigger an order-sensitive reduction. On card
+A the default-mode CPU path happens to stay on the deterministic result
+at every step, which is host dependent, not a property to rely on.
