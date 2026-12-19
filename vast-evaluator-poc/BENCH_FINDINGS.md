@@ -192,3 +192,40 @@ update where the CPU reduction order changes the float result. Earlier
 steps apparently do not trigger an order-sensitive reduction. On card
 A the default-mode CPU path happens to stay on the deterministic result
 at every step, which is host dependent, not a property to rely on.
+
+## Update 2026-12-19 (later still): real Intel host confirms the vendor split
+
+jpmlima identified the cross-host CPU split as MKL `torch.sqrt` taking a
+different path on AMD (last-bit errors on about 17% of values) versus
+Intel. He tested forcing MKL to treat his Ryzen as Intel, but not a real
+Intel CPU. We ran the v3 trace script on a real Intel host: Xeon
+E5-2690 v3 in the UK, RTX 4070, $0.0956/h, MATH SDPA forced. Receipts:
+`receipts/bench_intel/` and `receipts/bench_intel2/`.
+
+- First Intel run landed on a different placement (12/24 GPU layers,
+  budget 10.06 GB) than every AMD run (11/24, 9.94 to 9.99 GB). Its
+  compare output is kept as `compare_vs_amd_placement12.txt` and settles
+  nothing on its own: block 11 sits on different devices and the loss
+  splits at step 1 from placement numerics alone.
+- Second Intel run forced `CROWDGPT_VRAM_GB=9.94`, giving the identical
+  placement to the AMD 3900X run (11/24, 9.94 GB, head on GPU). All four
+  runs (default and det) end at final hash `1f26c220d092`. That is
+  exactly the final hash of the i5-14400F host from the first pair.
+  Two Intel generations (2014 Xeon E5 v3 and Raptor Lake i5-14400F)
+  agree with each other and disagree with all three AMD Zen 2 hosts
+  (`90ebbba57db0`). The old i5 receipt (v1 script) stores no per-tensor
+  finals, so the full hash string is the cross-check available there.
+- Gist compare, Intel (Xeon) vs AMD (3900X), matched placement: all 272
+  tensors match at the start. After step 1, 118 tensors differ, all in
+  RAM (the CPU-resident blocks 11 to 23). The GPU-resident tensors still
+  match. The loss first differs at step 2. Per-step trace: the Engram
+  table first differs at step 1 and `wte.weight` at step 2.
+- This matches the MKL sqrt mechanism: CPU-resident parameters update
+  with CPU AdamW, whose `sqrt` differs by vendor at step 1. GPU
+  parameters stay identical until the diverged CPU state feeds the
+  step 2 forward pass. By the end, 268 of 272 tensors differ downstream.
+- On the Intel host, default and det traces are identical at every step.
+  The step 7 order-sensitive Engram reduction did not trigger there.
+- Cost: about $0.023 plus $0.028. Both instances stopped afterwards.
+  One det run on the Intel host dipped to 125.6 tok/s (host noise); its
+  hash was unaffected.
