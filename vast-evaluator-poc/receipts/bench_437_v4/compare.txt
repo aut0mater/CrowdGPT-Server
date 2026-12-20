@@ -1,0 +1,6 @@
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, Intel(R) Xeon(R) CPU E5-2698 v4 @ 2.20GHz (20 threads, AVX2), attention sdpa, 11/24 layers on the GPU
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, AMD EPYC 7452 32-Core Processor (32 threads, AVX2), attention sdpa, 11/24 layers on the GPU
+default mode
+  bit-identical on both machines
+deterministic mode
+  bit-identical on both machines

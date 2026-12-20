@@ -1,0 +1,22 @@
+NVIDIA GeForce RTX 4070, torch 2.6.0+cu124, CUDA 12.4
+1. training step, default vs deterministic mode (each run builds and compiles the model)
+  run 1/4 (default) ...
+    515.4 tok/s, weights 1f26c220d092
+  run 2/4 (deterministic) ...
+    547.8 tok/s, weights 1f26c220d092
+  run 3/4 (default) ...
+    518.1 tok/s, weights 1f26c220d092
+  run 4/4 (deterministic) ...
+    546.6 tok/s, weights 1f26c220d092
+
+==== summary ====
+step: torch.bfloat16 autocast, attention sdpa, compile on (inductor) (11 blocks), optimizers _MultiOpt, _EngramAdam
+  batch 2 x 2048, budget 9.94 GB, 11/24 layers on the GPU, checkpointing on
+  tok/s default [515.4, 518.1], deterministic [547.8, 546.6]
+  default vs default: bit-identical weights
+  det vs det: bit-identical weights
+  default vs det: bit-identical weights
+
+full results in /root/repro_bench_result.json
+---CLIENT---
+1c0a794 Update the changelog page

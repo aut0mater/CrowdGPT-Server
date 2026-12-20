@@ -229,3 +229,35 @@ E5-2690 v3 in the UK, RTX 4070, $0.0956/h, MATH SDPA forced. Receipts:
 - Cost: about $0.023 plus $0.028. Both instances stopped afterwards.
   One det run on the Intel host dipped to 125.6 tok/s (host noise); its
   hash was unaffected.
+
+## Update 2026-12-20: latest client (4.37) confirmation run passes
+
+jpmlima reported the fix in 4.36 and asked for a run on the then-latest
+client. The first attempt on current main failed in about 70 seconds:
+the client restructure moved `bench_throughput` from `tools/` to
+`scripts/` and the training step into submodules, so the gist could not
+import it. Both instances were destroyed by the driver (about $0.007).
+We patched the gist minimally for the new layout (submodule imports,
+`bench.build(..., vram="auto")`) as `repro_bench_v4.py` in
+`receipts/bench_437_v4/` (also
+https://gist.github.com/aut0mater/e52552c892f45e878cc30f7a95e3339c).
+
+Confirmation pair, step-only trace script, `CROWDGPT_VRAM_GB=9.94`
+forced on both cards, client cloned from main at run time (commit
+`1c0a794` recorded in both card logs):
+
+- Card A: Xeon E5-2698 v4, Idaho, RTX 4070, $0.1778/h.
+- Card B: EPYC 7452, Washington, RTX 4070, $0.1407/h.
+- Placement identical on both: 11/24 GPU layers, budget 9.94 GB.
+- All eight runs (default and det, both hosts) end at final hash
+  `1f26c220d092`. That is the previous Intel hash: the AMD hosts now
+  land on the Intel result.
+- Gist compare: bit-identical on both machines in default mode and in
+  det mode. Within each host, default vs det is also identical.
+- Per-step trace: no Engram split at step 1 (vendor path gone), no
+  split at step 7 (order-sensitive reduction gone or not triggered),
+  and card B's default runs repeat each other this time. No first-diff
+  step exists in any comparison.
+- Tok/s: Intel default 515/518, det 548/547. AMD default 480/482,
+  det 455/457.
+- Cost: about $0.040 plus $0.031. Both instances stopped afterwards.
